@@ -4,7 +4,7 @@ from bs4 import BeautifulSoup
 from app.models import NormalizedListing
 from app.scrapers.base import BaseScraper, register_scraper
 
-LAND_KEYWORDS = ("real estate", "tax", "land", "parcel", "property", "acre", "lot ")
+TITLE_KEYWORDS = ("real estate", "tax delinquent", "tax deed", "vacant land")
 
 
 @register_scraper("wi_surplus")
@@ -42,19 +42,13 @@ class WisconsinSurplusScraper(BaseScraper):
                 continue
 
             title = " ".join(link.get_text(" ", strip=True).split())
-            if not title:
+            if not title or not any(kw in title.lower() for kw in TITLE_KEYWORDS):
                 continue
 
             card_container = link.find_parent(["div", "tr", "li"]) or link.parent
             card_text = " ".join(card_container.get_text(" ", strip=True).split())
-            searchable = f"{title} {card_text}".lower()
 
-            if not any(kw in searchable for kw in LAND_KEYWORDS):
-                continue
-
-            county_match = re.search(
-                r"([A-Za-z\s]+?)\s+County", f"{title} {card_text}", re.IGNORECASE
-            )
+            county_match = re.search(r"([A-Za-z\s]+?)\s+County", title, re.IGNORECASE)
             county = county_match.group(1).strip().title() if county_match else "Unknown"
 
             seen_ids.add(auction_id)
