@@ -4,6 +4,7 @@ import psycopg
 from app.celery_app import celery_app
 import app.scrapers  # noqa: F401 - triggers plugin registration
 from app.scrapers.base import SCRAPER_REGISTRY
+from app.alerts import dispatch_alerts
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -82,11 +83,14 @@ def scrape_source(self, slug: str):
                     (source_id,),
                 )
             conn.commit()
+
+            alerts_sent = dispatch_alerts()
             return {
                 "slug": slug,
                 "found": len(listings),
                 "new": new_count,
                 "updated": updated_count,
+                "alerts_sent": alerts_sent,
             }
 
         except Exception as exc:
