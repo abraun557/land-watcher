@@ -6,7 +6,7 @@ from app.models import NormalizedListing
 from app.scrapers.base import BaseScraper, register_scraper
 
 TITLE_KEYWORDS = ("real estate", "tax delinquent", "tax deed", "vacant land")
-DATE_RE = r"[A-Z][a-z]{2}\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{4}\s+\d{1,2}:\d{2}\s+[AP]M"
+DATE_RE = r"[A-Z][a-z]{2}\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s+[AP]M"
 
 
 def _extract_card_text(link) -> str:
@@ -22,8 +22,8 @@ def _extract_card_text(link) -> str:
 
 
 def _parse_dates(card_text: str) -> tuple[str | None, datetime | None]:
-    starts_match = re.search(rf"Starts\s*\.?\s*:?\s*({DATE_RE})", card_text, re.IGNORECASE)
-    ends_match = re.search(rf"Ends\s*\.?\s*:?\s*({DATE_RE})", card_text, re.IGNORECASE)
+    starts_match = re.search(rf"Starts\s*:\s*({DATE_RE})", card_text, re.IGNORECASE)
+    ends_match = re.search(rf"Ends\s*:\s*({DATE_RE})", card_text, re.IGNORECASE)
 
     starts_raw = starts_match.group(1) if starts_match else None
     ends_raw = ends_match.group(1) if ends_match else None
@@ -37,7 +37,7 @@ def _parse_dates(card_text: str) -> tuple[str | None, datetime | None]:
     closing_at = None
     if ends_raw:
         try:
-            closing_at = datetime.strptime(ends_raw, "%a %b %d %Y %I:%M %p")
+            closing_at = datetime.strptime(ends_raw, "%b %d, %Y %I:%M %p")
         except ValueError:
             closing_at = None
 
