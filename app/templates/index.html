@@ -34,21 +34,25 @@
           <tr>
             <th class="px-4 py-3 w-36">County</th>
             <th class="px-4 py-3">Auction</th>
-            <th class="px-4 py-3 w-32">Found</th>
+            <th class="px-4 py-3 w-48">Starts</th>
+            <th class="px-4 py-3 w-48">Ends</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800">
-          {% for id, county, title, url, created_at in listings %}
+          {% for id, county, title, url, starts_at, closing_at in listings %}
           <tr class="hover:bg-slate-800/40">
             <td class="px-4 py-3 font-medium text-emerald-400">{{ county }}</td>
             <td class="px-4 py-3">
               <a href="{{ url }}" target="_blank" class="hover:underline text-slate-100">{{ title }}</a>
             </td>
-            <td class="px-4 py-3 text-slate-400">{{ created_at.strftime('%Y-%m-%d') if created_at else '' }}</td>
+            <td class="px-4 py-3 text-slate-400 whitespace-nowrap">{{ starts_at or '—' }}</td>
+            <td class="px-4 py-3 text-amber-300 whitespace-nowrap">
+              {{ closing_at.strftime('%a %b %d %Y %I:%M %p') if closing_at else '—' }}
+            </td>
           </tr>
           {% else %}
           <tr>
-            <td colspan="3" class="px-4 py-8 text-center text-slate-500">No listings found.</td>
+            <td colspan="4" class="px-4 py-8 text-center text-slate-500">No listings found.</td>
           </tr>
           {% endfor %}
         </tbody>

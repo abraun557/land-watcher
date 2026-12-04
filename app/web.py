@@ -18,7 +18,10 @@ def dashboard(request: Request, county: str = "", q: str = ""):
             cur.execute("SELECT DISTINCT county FROM listings ORDER BY county;")
             counties = [r[0] for r in cur.fetchall()]
 
-            sql = "SELECT id, county, title, url, updated_at FROM listings WHERE 1=1"
+            sql = (
+                "SELECT id, county, title, url, metadata->>'starts_at', closing_at "
+                "FROM listings WHERE 1=1"
+            )
             params: list = []
             if county:
                 sql += " AND county = %s"
@@ -26,7 +29,7 @@ def dashboard(request: Request, county: str = "", q: str = ""):
             if q:
                 sql += " AND title ILIKE %s"
                 params.append(f"%{q}%")
-            sql += " ORDER BY updated_at DESC, id DESC LIMIT 100;"
+            sql += " ORDER BY closing_at ASC NULLS LAST, id DESC LIMIT 100;"
             cur.execute(sql, params)
             listings = cur.fetchall()
 
@@ -78,4 +81,3 @@ def delete_alert(rule_id: int):
             cur.execute("DELETE FROM alert_rules WHERE id = %s;", (rule_id,))
         conn.commit()
     return RedirectResponse(url="/", status_code=303)
-
