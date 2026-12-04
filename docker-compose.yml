@@ -1,16 +1,4 @@
 services:
-  db:
-    image: postgres:16-alpine
-    env_file:
-      - .env
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    restart: unless-stopped
-
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-
   web:
     build: .
     command: uvicorn app.web:app --host 0.0.0.0 --port 8000
@@ -19,29 +7,74 @@ services:
     env_file:
       - .env
     depends_on:
-      - db
-      - redis
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
+
+  db:
+    image: postgis/postgis:18-3.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-watcher}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_prod}
+      POSTGRES_DB: ${POSTGRES_DB:-land_watcher}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U ${POSTGRES_USER:-watcher} -d ${POSTGRES_DB:-land_watcher}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
 
   worker:
     build: .
-    command: celery -A app.celery_app.celery_app worker --loglevel=info
+    restart: unless-stopped
+    command: celery -A app.celery_app worker --loglevel=info --concurrency=4
     env_file:
       - .env
     depends_on:
-      - redis
-      - db
-    restart: unless-stopped
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   beat:
     build: .
-    command: celery -A app.celery_app.celery_app beat --loglevel=info
+    restart: unless-stopped
+    command: celery -A app.celery_app beat --loglevel=info
     env_file:
       - .env
     depends_on:
-      - redis
-      - db
+      redis:
+        condition: service_healthy
+
+  flower:
+    build: .
     restart: unless-stopped
+    command: celery -A app.celery_app flower --port=5555
+    ports:
+      - "5555:5555"
+    env_file:
+      - .env
+    depends_on:
+      redis:
+        condition: service_healthy
 
 volumes:
   pgdata:
