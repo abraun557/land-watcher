@@ -19,7 +19,10 @@ def dashboard(request: Request, county: str = "", q: str = ""):
             counties = [r[0] for r in cur.fetchall()]
 
             sql = (
-                "SELECT id, county, title, url, metadata->>'starts_at', closing_at "
+                "SELECT id, county, title, url, "
+                "metadata->>'starts_at', closing_at, "
+                "metadata->>'acres_display', metadata->>'bid_display', "
+                "metadata->>'catalog_url' "
                 "FROM listings WHERE 1=1"
             )
             params: list = []
