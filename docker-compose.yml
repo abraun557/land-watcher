@@ -1,4 +1,17 @@
 services:
+  web:
+    build: .
+    command: uvicorn app.web:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
   db:
     image: postgis/postgis:18-3.7
     restart: unless-stopped
@@ -61,16 +74,4 @@ services:
 
 volumes:
   pgdata:
-  web:
-    build: .
-    command: uvicorn app.web:app --host 0.0.0.0 --port 8000
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     restart: unless-stopped
