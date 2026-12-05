@@ -1,14 +1,33 @@
 ﻿import os
 import psycopg
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from app.alerts import send_test_alert
 from app.tasks import scrape_source
 
 DATABASE_URL = os.getenv("DATABASE_URL")
+VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "").strip()
 
 app = FastAPI(title="Land Watcher")
 templates = Jinja2Templates(directory="app/templates")
+
+SW_JS = """
+self.addEventListener('push', event => {
+  const data = event.data ? event.data.json() : {};
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'Land Watcher', {
+      body: data.body || '',
+      data: { url: data.url || '/' }
+    })
+  );
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil(clients.openWindow(event.notification.data.url || '/'));
+});
+""".strip()
 
 
 def _parse_float(value: str) -> float | None:
@@ -21,8 +40,13 @@ def _parse_float(value: str) -> float | None:
         return None
 
 
+@app.get("/sw.js")
+def service_worker():
+    return PlainTextResponse(SW_JS, media_type="application/javascript")
+
+
 @app.get("/")
-def dashboard(request: Request, county: str = "", q: str = "", max_bid: str = ""):
+def dashboard(request: Request, county: str = "", q: str = "", max_bid: str = "", test: str = ""):
     max_bid_val = _parse_float(max_bid)
 
     with psycopg.connect(DATABASE_URL) as conn:
@@ -67,6 +91,8 @@ def dashboard(request: Request, county: str = "", q: str = "", max_bid: str = ""
             "query": q,
             "max_bid": max_bid,
             "rules": rules,
+            "vapid_public_key": VAPID_PUBLIC_KEY,
+            "test_status": test,
         },
     )
 
@@ -82,7 +108,7 @@ def create_alert(
     name: str = Form(...),
     county: str = Form(""),
     max_bid: str = Form(""),
-    channel: str = Form("ntfy"),
+    channel: str = Form("email"),
     target: str = Form(...),
 ):
     max_bid_val = _parse_float(max_bid)
@@ -95,6 +121,16 @@ def create_alert(
             )
         conn.commit()
     return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/alerts/{rule_id}/test")
+def test_alert(rule_id: int):
+    try:
+        send_test_alert(rule_id)
+        return RedirectResponse(url="/?test=ok", status_code=303)
+    except Exception as exc:
+        print(f"[alerts] Test failed for rule {rule_id}: {exc}")
+        return RedirectResponse(url="/?test=error", status_code=303)
 
 
 @app.post("/alerts/{rule_id}/delete")
