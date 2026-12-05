@@ -13,4 +13,4 @@ python-multipart>=0.0.20
 apprise
 pywebpush
 curl_cffi>=0.7.0
-pypdf>=5.0.0pypdf
+pypdf>=5.0.0
