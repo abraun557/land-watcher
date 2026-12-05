@@ -103,10 +103,11 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
          AND d.listing_id = l.id
          AND d.alert_type = %s
         WHERE r.is_active = TRUE
+          AND r.trigger_type IN (%s, 'both')
           AND d.id IS NULL
           {extra_where};
         """,
-        (alert_type,),
+        (alert_type, alert_type),
     )
     matches = cur.fetchall()
 

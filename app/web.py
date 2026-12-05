@@ -126,7 +126,7 @@ def dashboard(
                 listings = cur.fetchall()
 
             cur.execute(
-                "SELECT id, name, state, county, max_bid, channel, target "
+                "SELECT id, name, state, county, max_bid, channel, target, trigger_type "
                 "FROM alert_rules WHERE is_active = TRUE ORDER BY id DESC;"
             )
             rules = cur.fetchall()
@@ -161,6 +161,7 @@ def create_alert(
     name: str = Form(...),
     county: str = Form(""),
     max_bid: str = Form(""),
+    trigger_type: str = Form("both"),
     channel: str = Form("email"),
     target: str = Form(...),
 ):
@@ -168,9 +169,9 @@ def create_alert(
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO alert_rules (name, state, county, max_bid, channel, target) "
-                "VALUES (%s, 'WI', %s, %s, %s, %s);",
-                (name.strip(), county.strip() or None, max_bid_val, channel, target.strip()),
+                "INSERT INTO alert_rules (name, state, county, max_bid, trigger_type, channel, target) "
+                "VALUES (%s, 'WI', %s, %s, %s, %s, %s);",
+                (name.strip(), county.strip() or None, max_bid_val, trigger_type, channel, target.strip()),
             )
         conn.commit()
     return RedirectResponse(url="/", status_code=303)
