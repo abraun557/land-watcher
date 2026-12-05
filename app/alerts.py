@@ -31,7 +31,6 @@ def _build_apprise_url(channel: str, target: str) -> str:
             return target.replace("http://", "ntfy://", 1)
         return target
 
-    # Discord webhooks and raw Apprise URLs work natively
     return target
 
 
@@ -81,42 +80,71 @@ def send_test_alert(rule_id: int) -> None:
     )
 
 
-def dispatch_alerts() -> int:
-    sent_count = 0
-    with psycopg.connect(DATABASE_URL) as conn:
-        with conn.cursor() as cur:
+def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str) -> int:
+    sent = 0
+    cur.execute(
+        f"""
+        SELECT
+            r.id, r.name, r.channel, r.target,
+            l.id, l.county, l.title,
+            COALESCE(l.metadata->>'catalog_url', l.url),
+            l.metadata->>'bid_display',
+            l.metadata->>'acres_display',
+            l.closing_at
+        FROM alert_rules r
+        JOIN listings l
+          ON (r.county IS NULL OR LOWER(r.county) = LOWER(l.county))
+         AND (
+               r.max_bid IS NULL
+               OR COALESCE(l.min_bid, (l.metadata->>'min_bid')::numeric) <= r.max_bid
+             )
+        LEFT JOIN alert_deliveries d
+          ON d.rule_id = r.id
+         AND d.listing_id = l.id
+         AND d.alert_type = %s
+        WHERE r.is_active = TRUE
+          AND d.id IS NULL
+          {extra_where};
+        """,
+        (alert_type,),
+    )
+    matches = cur.fetchall()
+
+    for rule_id, rule_name, channel, target, listing_id, county, title, url, bid, acres, closing_at in matches:
+        close_str = closing_at.strftime("Ends %b %d, %I:%M %p") if closing_at else None
+        details = " | ".join(part for part in (f"{county} County", acres, bid, close_str) if part)
+        body = f"{title}\n{details}"
+        try:
+            send_notification(channel, target, f"{subject_prefix}: {rule_name}", body, url)
             cur.execute(
                 """
-                SELECT
-                    r.id, r.name, r.channel, r.target,
-                    l.id, l.county, l.title,
-                    COALESCE(l.metadata->>'catalog_url', l.url),
-                    l.metadata->>'bid_display',
-                    l.metadata->>'acres_display'
-                FROM alert_rules r
-                JOIN listings l
-                  ON (r.county IS NULL OR LOWER(r.county) = LOWER(l.county))
-                 AND (r.max_bid IS NULL OR (l.metadata->>'min_bid')::numeric <= r.max_bid)
-                LEFT JOIN alert_deliveries d
-                  ON d.rule_id = r.id AND d.listing_id = l.id
-                WHERE r.is_active = TRUE
-                  AND d.id IS NULL;
-                """
+                INSERT INTO alert_deliveries (rule_id, listing_id, alert_type)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (rule_id, listing_id, alert_type) DO NOTHING;
+                """,
+                (rule_id, listing_id, alert_type),
             )
-            matches = cur.fetchall()
+            sent += 1
+        except Exception as exc:
+            print(f"[alerts] Failed {alert_type} rule {rule_id} / listing {listing_id}: {exc}")
 
-            for rule_id, rule_name, channel, target, listing_id, county, title, url, bid, acres in matches:
-                details = " | ".join(part for part in (f"{county} County", acres, bid) if part)
-                body = f"{title}\n{details}"
-                try:
-                    send_notification(channel, target, f"Land Watcher: {rule_name}", body, url)
-                    cur.execute(
-                        "INSERT INTO alert_deliveries (rule_id, listing_id) VALUES (%s, %s) ON CONFLICT DO NOTHING;",
-                        (rule_id, listing_id),
-                    )
-                    sent_count += 1
-                except Exception as exc:
-                    print(f"[alerts] Failed rule {rule_id} / listing {listing_id}: {exc}")
+    return sent
 
+
+def dispatch_alerts() -> int:
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            new_sent = _run_alert_pass(
+                cur,
+                alert_type="new",
+                extra_where="",
+                subject_prefix="Land Watcher",
+            )
+            ending_sent = _run_alert_pass(
+                cur,
+                alert_type="ending_24h",
+                extra_where="AND l.closing_at IS NOT NULL AND l.closing_at > NOW() AND l.closing_at <= NOW() + INTERVAL '24 hours'",
+                subject_prefix="Ending in 24h",
+            )
         conn.commit()
-    return sent_count
+    return new_sent + ending_sent
