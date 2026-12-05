@@ -10,16 +10,25 @@ REGISTRY_PATH = Path(__file__).resolve().parent.parent / "data" / "wi_counties.j
 
 LINK_KEYWORDS = (
     "available property",
+    "available parcel",
     "property list",
-    "parcel",
+    "parcel list",
     "tax deed",
     "land sale",
-    "bid",
-    "auction",
     "over the counter",
     "otc",
     "for sale",
+    "bid packet",
+    "sale list",
 )
+
+IGNORE_TEXT = {
+    "view parcel",
+    "view parcel details",
+    "bid form",
+    "details",
+    "more info",
+}
 
 
 @register_scraper("wi_direct_counties")
@@ -51,12 +60,17 @@ class WisconsinDirectCountiesScraper(BaseScraper):
             county = page["county"]
             page_url = page["url"]
             soup = BeautifulSoup(page["html"], "html.parser")
+
+            for tag in soup.find_all(["nav", "header", "footer"]):
+                tag.decompose()
+
             seen_urls: set[str] = set()
 
             for a in soup.find_all("a", href=True):
                 text = " ".join(a.get_text(" ", strip=True).split())
                 href = a["href"].strip()
-                if not text or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+                text_lower = text.lower()
+                if not text or text_lower in IGNORE_TEXT or href.startswith(("#", "mailto:", "tel:", "javascript:")):
                     continue
 
                 full_url = urljoin(page_url, href)
@@ -67,7 +81,7 @@ class WisconsinDirectCountiesScraper(BaseScraper):
                 is_doc = any(ext in href.lower() for ext in (".pdf", ".xls", ".xlsx", ".csv", "documentcenter/view"))
                 has_kw = any(kw in combined for kw in LINK_KEYWORDS)
 
-                if not (has_kw and (is_doc or "parcel" in combined or "available" in combined or "bid" in combined)):
+                if not (has_kw and is_doc):
                     continue
 
                 seen_urls.add(full_url)
