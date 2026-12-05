@@ -1,0 +1,34 @@
+[
+  {
+    "county": "Douglas",
+    "url": "https://www.douglascountywi.gov/153/Purchase-of-County-Land"
+  },
+  {
+    "county": "Dane",
+    "url": "https://treasurer.danecounty.gov/taxdeedauction"
+  },
+  {
+    "county": "Columbia",
+    "url": "https://www.co.columbia.wi.us/columbiacounty/treasurer/TaxDeedProperty/tabid/2818/Default.aspx"
+  },
+  {
+    "county": "Marinette",
+    "url": "https://www.marinettecountywi.gov/departments/forestry-parks/tax-deed-land-sales/"
+  },
+  {
+    "county": "Burnett",
+    "url": "https://www.burnettcountywi.gov/361/Tax-Deed-Property-Sales"
+  },
+  {
+    "county": "Oconto",
+    "url": "https://www.ocontocountywi.gov/417/Land-Sales---Wisconsin-Surplus-Online-Au"
+  },
+  {
+    "county": "Bayfield",
+    "url": "https://www.bayfieldcounty.wi.gov/376/Tax-Deed-Land-Sales"
+  },
+  {
+    "county": "Ashland",
+    "url": "https://ashlandcountywi.gov/tax-deed-sales/"
+  }
+]

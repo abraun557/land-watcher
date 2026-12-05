@@ -152,7 +152,12 @@ def dashboard(
 
 @app.post("/scrape")
 def trigger_scrape():
-    scrape_source.delay("wi_surplus")
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT slug FROM sources WHERE is_active = TRUE;")
+            slugs = [row[0] for row in cur.fetchall()]
+    for slug in slugs:
+        scrape_source.delay(slug)
     return RedirectResponse(url="/", status_code=303)
 
 
