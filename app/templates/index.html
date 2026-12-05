@@ -10,11 +10,18 @@
   <div class="max-w-7xl mx-auto space-y-8">
     <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
       <h1 class="text-2xl font-bold tracking-tight">Land Watcher</h1>
-      <form method="post" action="/scrape">
-        <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg">
-          Scrape Now
-        </button>
-      </form>
+      <div class="flex items-center gap-3">
+        {% if test_status == 'ok' %}
+        <span class="text-xs bg-emerald-950 text-emerald-300 border border-emerald-800 px-3 py-1.5 rounded-lg">Test sent</span>
+        {% elif test_status == 'error' %}
+        <span class="text-xs bg-rose-950 text-rose-300 border border-rose-800 px-3 py-1.5 rounded-lg">Test failed</span>
+        {% endif %}
+        <form method="post" action="/scrape">
+          <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg">
+            Scrape Now
+          </button>
+        </form>
+      </div>
     </div>
 
     <form method="get" action="/" class="flex flex-wrap gap-3">
@@ -66,37 +73,112 @@
 
     <div class="space-y-4 pt-4 border-t border-slate-800">
       <h2 class="text-lg font-semibold">Alerts</h2>
-      <form method="post" action="/alerts" class="grid grid-cols-1 md:grid-cols-6 gap-3">
+      <form id="alert-form" method="post" action="/alerts" class="grid grid-cols-1 md:grid-cols-6 gap-3">
         <input type="text" name="name" placeholder="Rule name" required class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
         <input type="text" name="county" placeholder="County" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
         <input type="number" name="max_bid" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
-        <select name="channel" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm">
+        <select id="channel-select" name="channel" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm">
+          <option value="email">Email</option>
+          <option value="sms">SMS</option>
+          <option value="push">Browser Push</option>
           <option value="ntfy">ntfy</option>
           <option value="discord">Discord</option>
         </select>
-        <input type="url" name="target" placeholder="https://ntfy.sh/topic" required class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+        <input id="target-input" type="text" name="target" placeholder="you@example.com" required class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
         <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium px-4 py-2 rounded-lg">Add Rule</button>
       </form>
 
       <div class="space-y-2">
         {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target in rules %}
         <div class="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-sm">
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-3 min-w-0">
             <span class="font-medium">{{ r_name }}</span>
             <span class="text-xs bg-slate-800 px-2 py-0.5 rounded">{{ r_county or 'All WI' }}</span>
             {% if r_max_bid is not none %}
             <span class="text-xs bg-sky-950 text-sky-300 px-2 py-0.5 rounded">&le; ${{ '{:,.0f}'.format(r_max_bid) }}</span>
             {% endif %}
             <span class="text-xs bg-slate-800 px-2 py-0.5 rounded uppercase">{{ r_channel }}</span>
-            <span class="text-slate-400 truncate max-w-xs">{{ r_target }}</span>
+            <span class="text-slate-400 truncate max-w-xs">{{ 'This browser' if r_channel == 'push' else r_target }}</span>
           </div>
-          <form method="post" action="/alerts/{{ r_id }}/delete">
-            <button type="submit" class="text-rose-400 hover:text-rose-300 text-xs font-medium">Delete</button>
-          </form>
+          <div class="flex items-center gap-4 shrink-0">
+            <form method="post" action="/alerts/{{ r_id }}/test">
+              <button type="submit" class="text-sky-400 hover:text-sky-300 text-xs font-medium">Test</button>
+            </form>
+            <form method="post" action="/alerts/{{ r_id }}/delete">
+              <button type="submit" class="text-rose-400 hover:text-rose-300 text-xs font-medium">Delete</button>
+            </form>
+          </div>
         </div>
         {% endfor %}
       </div>
     </div>
   </div>
+
+  <script>
+    const VAPID_PUBLIC_KEY = "{{ vapid_public_key }}";
+    const channelSelect = document.getElementById("channel-select");
+    const targetInput = document.getElementById("target-input");
+    const alertForm = document.getElementById("alert-form");
+
+    const placeholders = {
+      email: "you@example.com",
+      sms: "+15551234567",
+      push: "Enabled on submit",
+      ntfy: "https://ntfy.sh/topic",
+      discord: "https://discord.com/api/webhooks/..."
+    };
+
+    function updateChannelUI() {
+      const ch = channelSelect.value;
+      targetInput.placeholder = placeholders[ch] || "";
+      if (ch === "push") {
+        targetInput.value = "";
+        targetInput.required = false;
+        targetInput.readOnly = true;
+        targetInput.classList.add("opacity-50");
+      } else {
+        targetInput.required = true;
+        targetInput.readOnly = false;
+        targetInput.classList.remove("opacity-50");
+      }
+    }
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = atob(base64);
+      return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
+    }
+
+    channelSelect.addEventListener("change", updateChannelUI);
+    updateChannelUI();
+
+    alertForm.addEventListener("submit", async (e) => {
+      if (channelSelect.value !== "push" || targetInput.value) return;
+      e.preventDefault();
+
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+        alert("Browser Push requires HTTPS and a supported browser.");
+        return;
+      }
+      if (!VAPID_PUBLIC_KEY) {
+        alert("VAPID_PUBLIC_KEY is not configured in .env.");
+        return;
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") return;
+
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+      });
+
+      targetInput.value = JSON.stringify(sub);
+      alertForm.submit();
+    });
+  </script>
 </body>
 </html>
