@@ -12,35 +12,31 @@ HEADERS = {
 
 TAX_ID_RE = re.compile(r"^((?:[A-Z0-9]{2}\d{10}|[A-Z]{2}-\d{3}-\d{5}-\d{2}))\s+(.*)$")
 DATE_RE = re.compile(r"\b\d{2}/\d{2}/\d{4}\b")
-DECIMAL_ACRES_RE = re.compile(r"(?:^|\s)(\d+\.\d+)(?:\s+\d{2}/\d{2}/\d{4}|$)")
-INT_ACRES_RE = re.compile(r"(?:^|\s)(\d{1,3})(?:\s+\d{2}/\d{2}/\d{4}|$)")
+ACRE_LINE_RE = re.compile(r"^(\d+\.\d+|\d{1,3})(?:\s+\d{2}/\d{2}/\d{4})*$")
 MUNI_RE = re.compile(r"\b((?:CITY|TOWN|VILLAGE)\s+OF\s+[A-Z\s]+?)(?:\s+\d|$)")
 
 
 def _extract_acres(lines: list[str]) -> float | None:
-    # Pass 1: Prefer explicit decimal acreage (avoids trailing reference integers like 214, 061, 4065)
+    # Pass 1: Prefer explicit decimal acreage on a standalone acreage/date line
     for line in reversed(lines):
-        m = DECIMAL_ACRES_RE.search(line)
-        if m:
-            try:
-                val = float(m.group(1))
-                if 0 < val < 10000:
-                    return val
-            except ValueError:
-                pass
+        m = ACRE_LINE_RE.match(line.strip())
+        if m and "." in m.group(1):
+            val = float(m.group(1))
+            if 0 < val < 10000:
+                return val
 
-    # Pass 2: Fallback to a small integer (1-999) only if no decimal exists
+    # Pass 2: Standalone integer acreage (return None immediately if explicitly 0)
     for line in reversed(lines):
-        if line.strip().isdigit() and len(line.strip()) >= 3 and line.strip().startswith("0"):
-            continue
-        m = INT_ACRES_RE.search(line)
+        m = ACRE_LINE_RE.match(line.strip())
         if m:
-            try:
-                val = float(m.group(1))
-                if 0 < val < 1000:
-                    return val
-            except ValueError:
-                pass
+            raw = m.group(1)
+            if raw == "0":
+                return None
+            if len(raw) >= 3 and raw.startswith("0"):
+                continue
+            val = float(raw)
+            if 0 < val < 1000:
+                return val
 
     return None
 
