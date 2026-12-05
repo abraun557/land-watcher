@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from urllib.parse import urljoin
 from bs4 import BeautifulSoup
+from curl_cffi import requests as cf_requests
 from app.models import NormalizedListing
 from app.scrapers.base import BaseScraper, register_scraper
 
@@ -47,6 +48,17 @@ class WisconsinDirectCountiesScraper(BaseScraper):
         for entry in counties:
             try:
                 resp = self.client.get(entry["url"], headers=HEADERS, follow_redirects=True)
+                if resp.status_code == 403:
+                    cf_resp = cf_requests.get(entry["url"], impersonate="chrome", timeout=10)
+                    cf_resp.raise_for_status()
+                    results.append(
+                        {
+                            "county": entry["county"],
+                            "url": str(cf_resp.url),
+                            "html": cf_resp.text,
+                        }
+                    )
+                    continue
                 resp.raise_for_status()
                 results.append(
                     {
