@@ -10,10 +10,39 @@ HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 }
 
-TAX_ID_RE = re.compile(r"^((?:\d{12}|[A-Z]{2}-\d{3}-\d{5}-\d{2}))\s+(.*)$")
+TAX_ID_RE = re.compile(r"^((?:[A-Z0-9]{2}\d{10}|[A-Z]{2}-\d{3}-\d{5}-\d{2}))\s+(.*)$")
 DATE_RE = re.compile(r"\b\d{2}/\d{2}/\d{4}\b")
-ACRES_RE = re.compile(r"(?:^|\s)(\d+\.\d+|\d+)(?:\s+\d{2}/\d{2}/\d{4}|$)")
+DECIMAL_ACRES_RE = re.compile(r"(?:^|\s)(\d+\.\d+)(?:\s+\d{2}/\d{2}/\d{4}|$)")
+INT_ACRES_RE = re.compile(r"(?:^|\s)(\d{1,3})(?:\s+\d{2}/\d{2}/\d{4}|$)")
 MUNI_RE = re.compile(r"\b((?:CITY|TOWN|VILLAGE)\s+OF\s+[A-Z\s]+?)(?:\s+\d|$)")
+
+
+def _extract_acres(lines: list[str]) -> float | None:
+    # Pass 1: Prefer explicit decimal acreage (avoids trailing reference integers like 214, 061, 4065)
+    for line in reversed(lines):
+        m = DECIMAL_ACRES_RE.search(line)
+        if m:
+            try:
+                val = float(m.group(1))
+                if 0 < val < 10000:
+                    return val
+            except ValueError:
+                pass
+
+    # Pass 2: Fallback to a small integer (1-999) only if no decimal exists
+    for line in reversed(lines):
+        if line.strip().isdigit() and len(line.strip()) >= 3 and line.strip().startswith("0"):
+            continue
+        m = INT_ACRES_RE.search(line)
+        if m:
+            try:
+                val = float(m.group(1))
+                if 0 < val < 1000:
+                    return val
+            except ValueError:
+                pass
+
+    return None
 
 
 @register_scraper("wi_douglas_pdf")
@@ -76,18 +105,7 @@ class WisconsinDouglasPdfScraper(BaseScraper):
 
             full_text = " ".join(lines)
             dates = DATE_RE.findall(full_text)
-
-            acres: float | None = None
-            for line in reversed(lines):
-                m_ac = ACRES_RE.search(line)
-                if m_ac:
-                    try:
-                        val = float(m_ac.group(1))
-                        if 0 < val < 10000:
-                            acres = val
-                            break
-                    except ValueError:
-                        pass
+            acres = _extract_acres(lines)
 
             muni_match = MUNI_RE.search(full_text)
             muni = muni_match.group(1).strip().title() if muni_match else "Douglas County"
