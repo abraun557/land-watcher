@@ -7,9 +7,9 @@
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen p-6">
-  <div class="max-w-7xl mx-auto space-y-8">
+  <div class="max-w-7xl mx-auto space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-      <h1 class="text-2xl font-bold tracking-tight">Land Watcher</h1>
+      <a href="/" class="text-2xl font-bold tracking-tight hover:text-emerald-400">Land Watcher</a>
       <div class="flex items-center gap-3">
         {% if test_status == 'ok' %}
         <span class="text-xs bg-emerald-950 text-emerald-300 border border-emerald-800 px-3 py-1.5 rounded-lg">Test sent</span>
@@ -24,58 +24,111 @@
       </div>
     </div>
 
-    <form method="get" action="/" class="flex flex-wrap gap-3">
-      <select name="county" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm">
-        <option value="">All Counties</option>
-        {% for c in counties %}
-        <option value="{{ c }}" {% if c == selected_county %}selected{% endif %}>{{ c }}</option>
-        {% endfor %}
-      </select>
-      <input type="text" name="q" value="{{ query }}" placeholder="Search title..." class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm flex-1 min-w-[200px]" />
-      <input type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-36" />
-      <button type="submit" class="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-lg text-sm font-medium">Filter</button>
-    </form>
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <nav class="flex items-center gap-2 text-sm text-slate-400">
+        <a href="/{% if max_bid %}?max_bid={{ max_bid }}{% endif %}" class="hover:text-slate-100 {% if view_mode == 'states' %}text-slate-100 font-semibold{% endif %}">States</a>
+        {% if selected_state %}
+        <span>/</span>
+        <a href="/?state={{ selected_state }}{% if max_bid %}&max_bid={{ max_bid }}{% endif %}" class="hover:text-slate-100 {% if view_mode == 'counties' %}text-slate-100 font-semibold{% endif %}">{{ selected_state }}</a>
+        {% endif %}
+        {% if selected_county %}
+        <span>/</span>
+        <span class="text-slate-100 font-semibold">{{ selected_county }}</span>
+        {% endif %}
+      </nav>
 
+      <form method="get" action="/" class="flex flex-wrap gap-2">
+        {% if selected_state %}<input type="hidden" name="state" value="{{ selected_state }}" />{% endif %}
+        {% if selected_county %}<input type="hidden" name="county" value="{{ selected_county }}" />{% endif %}
+        <input type="text" name="q" value="{{ query }}" placeholder="Search parcels..." class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-56" />
+        <input type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-32" />
+        <button type="submit" class="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-lg text-sm font-medium">Filter</button>
+        {% if query or max_bid %}
+        <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county }}{% endif %}{% endif %}" class="bg-slate-900 border border-slate-700 hover:bg-slate-800 px-3 py-2 rounded-lg text-sm text-slate-300">Clear</a>
+        {% endif %}
+      </form>
+    </div>
+
+    {% if view_mode == 'states' %}
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {% for st, county_cnt, parcel_cnt, min_bid_val in states_summary %}
+      <a href="/?state={{ st }}{% if max_bid %}&max_bid={{ max_bid }}{% endif %}" class="block bg-slate-900 border border-slate-800 hover:border-emerald-500/60 rounded-xl p-5 transition">
+        <div class="flex items-baseline justify-between">
+          <span class="text-xl font-bold text-emerald-400">{{ st }}</span>
+          <span class="text-xs bg-slate-800 text-slate-300 px-2.5 py-1 rounded-full">{{ parcel_cnt }} parcels</span>
+        </div>
+        <div class="mt-4 flex items-center justify-between text-sm text-slate-400">
+          <span>{{ county_cnt }} counties</span>
+          {% if min_bid_val is not none %}
+          <span class="text-sky-300 font-medium">From ${{ '{:,.0f}'.format(min_bid_val) }}</span>
+          {% endif %}
+        </div>
+      </a>
+      {% else %}
+      <div class="col-span-full bg-slate-900 border border-slate-800 rounded-xl p-8 text-center text-slate-500">No listings found.</div>
+      {% endfor %}
+    </div>
+
+    {% elif view_mode == 'counties' %}
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      {% for cty, parcel_cnt, min_bid_val, next_close in counties_summary %}
+      <a href="/?state={{ selected_state }}&county={{ cty|urlencode }}{% if max_bid %}&max_bid={{ max_bid }}{% endif %}" class="block bg-slate-900 border border-slate-800 hover:border-emerald-500/60 rounded-xl p-5 transition">
+        <div class="flex items-baseline justify-between gap-2">
+          <span class="text-lg font-semibold text-slate-100">{{ cty }}</span>
+          <span class="text-xs bg-slate-800 text-emerald-300 px-2.5 py-1 rounded-full shrink-0">{{ parcel_cnt }} parcels</span>
+        </div>
+        <div class="mt-4 flex items-center justify-between text-sm">
+          <span class="text-sky-300 font-medium">{{ 'From $' + '{:,.0f}'.format(min_bid_val) if min_bid_val is not none else '—' }}</span>
+          <span class="text-amber-300 text-xs">{{ next_close.strftime('%b %d, %I:%M %p') if next_close else '—' }}</span>
+        </div>
+      </a>
+      {% else %}
+      <div class="col-span-full bg-slate-900 border border-slate-800 rounded-xl p-8 text-center text-slate-500">No counties found.</div>
+      {% endfor %}
+    </div>
+
+    {% else %}
     <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
       <table class="w-full text-left text-sm">
         <thead class="bg-slate-800/60 text-slate-300">
           <tr>
-            <th class="px-4 py-3 w-32">County</th>
-            <th class="px-4 py-3">Auction</th>
-            <th class="px-4 py-3 w-36">Acres</th>
-            <th class="px-4 py-3 w-40">Opening Bid</th>
-            <th class="px-4 py-3 w-44">Starts</th>
+            {% if not selected_county %}<th class="px-4 py-3 w-36">County</th>{% endif %}
+            <th class="px-4 py-3">Parcel</th>
+            <th class="px-4 py-3 w-32">Acres</th>
+            <th class="px-4 py-3 w-36">Opening Bid</th>
             <th class="px-4 py-3 w-44">Ends</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800">
-          {% for id, county, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url in listings %}
+          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url in listings %}
           <tr class="hover:bg-slate-800/40">
-            <td class="px-4 py-3 font-medium text-emerald-400">{{ county }}</td>
+            {% if not selected_county %}
+            <td class="px-4 py-3 font-medium text-emerald-400 whitespace-nowrap">{{ cty }}</td>
+            {% endif %}
             <td class="px-4 py-3">
               <a href="{{ catalog_url or url }}" target="_blank" class="hover:underline text-slate-100">{{ title }}</a>
             </td>
             <td class="px-4 py-3 text-slate-300 whitespace-nowrap">{{ acres_display or '—' }}</td>
             <td class="px-4 py-3 text-sky-300 font-medium whitespace-nowrap">{{ bid_display or '—' }}</td>
-            <td class="px-4 py-3 text-slate-400 whitespace-nowrap">{{ starts_at or '—' }}</td>
             <td class="px-4 py-3 text-amber-300 whitespace-nowrap">
               {{ closing_at.strftime('%b %d, %Y %I:%M %p') if closing_at else '—' }}
             </td>
           </tr>
           {% else %}
           <tr>
-            <td colspan="6" class="px-4 py-8 text-center text-slate-500">No listings found.</td>
+            <td colspan="5" class="px-4 py-8 text-center text-slate-500">No parcels found.</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+    {% endif %}
 
-    <div class="space-y-4 pt-4 border-t border-slate-800">
+    <div class="space-y-4 pt-6 border-t border-slate-800">
       <h2 class="text-lg font-semibold">Alerts</h2>
       <form id="alert-form" method="post" action="/alerts" class="grid grid-cols-1 md:grid-cols-6 gap-3">
         <input type="text" name="name" placeholder="Rule name" required class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
-        <input type="text" name="county" placeholder="County" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+        <input type="text" name="county" value="{{ selected_county }}" placeholder="County" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
         <input type="number" name="max_bid" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
         <select id="channel-select" name="channel" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm">
           <option value="email">Email</option>

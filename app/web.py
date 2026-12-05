@@ -46,34 +46,84 @@ def service_worker():
 
 
 @app.get("/")
-def dashboard(request: Request, county: str = "", q: str = "", max_bid: str = "", test: str = ""):
+def dashboard(
+    request: Request,
+    state: str = "",
+    county: str = "",
+    q: str = "",
+    max_bid: str = "",
+    test: str = "",
+):
+    state = state.strip().upper()
+    county = county.strip()
+    q = q.strip()
     max_bid_val = _parse_float(max_bid)
+
+    bid_expr = "COALESCE(min_bid, (metadata->>'min_bid')::numeric)"
+
+    if q or (state and county):
+        view_mode = "parcels"
+    elif state:
+        view_mode = "counties"
+    else:
+        view_mode = "states"
+
+    states_summary = []
+    counties_summary = []
+    listings = []
 
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT DISTINCT county FROM listings ORDER BY county;")
-            counties = [r[0] for r in cur.fetchall()]
+            if view_mode == "states":
+                sql = (
+                    f"SELECT state, COUNT(DISTINCT county), COUNT(*), MIN({bid_expr}) "
+                    "FROM listings WHERE 1=1"
+                )
+                params: list = []
+                if max_bid_val is not None:
+                    sql += f" AND {bid_expr} <= %s"
+                    params.append(max_bid_val)
+                sql += " GROUP BY state ORDER BY state ASC;"
+                cur.execute(sql, params)
+                states_summary = cur.fetchall()
 
-            sql = (
-                "SELECT id, county, title, url, "
-                "metadata->>'starts_at', closing_at, "
-                "metadata->>'acres_display', metadata->>'bid_display', "
-                "metadata->>'catalog_url' "
-                "FROM listings WHERE 1=1"
-            )
-            params: list = []
-            if county:
-                sql += " AND county = %s"
-                params.append(county)
-            if q:
-                sql += " AND title ILIKE %s"
-                params.append(f"%{q}%")
-            if max_bid_val is not None:
-                sql += " AND (metadata->>'min_bid')::numeric <= %s"
-                params.append(max_bid_val)
-            sql += " ORDER BY closing_at ASC NULLS LAST, id DESC LIMIT 100;"
-            cur.execute(sql, params)
-            listings = cur.fetchall()
+            elif view_mode == "counties":
+                sql = (
+                    f"SELECT county, COUNT(*), MIN({bid_expr}), MIN(closing_at) "
+                    "FROM listings WHERE state = %s"
+                )
+                params = [state]
+                if max_bid_val is not None:
+                    sql += f" AND {bid_expr} <= %s"
+                    params.append(max_bid_val)
+                sql += " GROUP BY county ORDER BY county ASC;"
+                cur.execute(sql, params)
+                counties_summary = cur.fetchall()
+
+            else:
+                sql = (
+                    "SELECT id, state, county, title, url, "
+                    "metadata->>'starts_at', closing_at, "
+                    "metadata->>'acres_display', metadata->>'bid_display', "
+                    "metadata->>'catalog_url' "
+                    "FROM listings WHERE 1=1"
+                )
+                params = []
+                if state:
+                    sql += " AND state = %s"
+                    params.append(state)
+                if county:
+                    sql += " AND county = %s"
+                    params.append(county)
+                if q:
+                    sql += " AND title ILIKE %s"
+                    params.append(f"%{q}%")
+                if max_bid_val is not None:
+                    sql += f" AND {bid_expr} <= %s"
+                    params.append(max_bid_val)
+                sql += " ORDER BY closing_at ASC NULLS LAST, id DESC LIMIT 200;"
+                cur.execute(sql, params)
+                listings = cur.fetchall()
 
             cur.execute(
                 "SELECT id, name, state, county, max_bid, channel, target "
@@ -85,11 +135,14 @@ def dashboard(request: Request, county: str = "", q: str = "", max_bid: str = ""
         request,
         "index.html",
         {
-            "listings": listings,
-            "counties": counties,
+            "view_mode": view_mode,
+            "selected_state": state,
             "selected_county": county,
             "query": q,
             "max_bid": max_bid,
+            "states_summary": states_summary,
+            "counties_summary": counties_summary,
+            "listings": listings,
             "rules": rules,
             "vapid_public_key": VAPID_PUBLIC_KEY,
             "test_status": test,
