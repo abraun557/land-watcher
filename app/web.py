@@ -2,6 +2,7 @@
 import io
 import json
 import os
+from xml.sax.saxutils import escape as xml_escape
 import psycopg
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -374,6 +375,87 @@ def export_watchlist_csv():
         content=buf.getvalue(),
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="land-watcher-saved.csv"'},
+    )
+
+
+@app.get("/api/watchlist.kml")
+def export_watchlist_kml():
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    county,
+                    COALESCE(parcel_id, metadata->>'tax_id', ''),
+                    title,
+                    COALESCE(metadata->>'acres_display', CASE WHEN acreage IS NOT NULL THEN ROUND(acreage, 2)::text || ' ac' END, ''),
+                    COALESCE(metadata->>'bid_display', CASE WHEN min_bid IS NOT NULL THEN '$' || ROUND(min_bid, 0)::text END, ''),
+                    COALESCE(metadata->>'assessed_value', ''),
+                    closing_at,
+                    COALESCE(metadata->>'catalog_url', url, ''),
+                    COALESCE(notes, ''),
+                    ST_AsKML(COALESCE(boundary, location::geometry))
+                FROM listings
+                WHERE is_saved = TRUE
+                  AND COALESCE(boundary, location::geometry) IS NOT NULL
+                ORDER BY county ASC, id DESC;
+                """
+            )
+            rows = cur.fetchall()
+
+    placemarks: list[str] = []
+    for county, pin, title, acres, bid, assessed, closing_at, url, notes, kml_geom in rows:
+        details = [f"<b>County:</b> {xml_escape(county)}"]
+        if pin:
+            details.append(f"<b>PIN:</b> {xml_escape(pin)}")
+        if acres:
+            details.append(f"<b>Size:</b> {xml_escape(acres)}")
+        if bid:
+            details.append(f"<b>Min Bid:</b> {xml_escape(bid)}")
+        if assessed:
+            details.append(f"<b>Assessed:</b> ${xml_escape(str(assessed))}")
+        if closing_at:
+            details.append(f"<b>Ends:</b> {closing_at.strftime('%b %d, %Y %I:%M %p')}")
+        if notes:
+            details.append(f"<b>Notes:</b> {xml_escape(notes)}")
+        if url:
+            details.append(f'<a href="{xml_escape(url)}">Open Listing / PDF</a>')
+
+        desc_html = "<br/>".join(details)
+        placemarks.append(
+            f"""    <Placemark>
+      <name>{xml_escape(title)}</name>
+      <styleUrl>#savedParcel</styleUrl>
+      <description><![CDATA[{desc_html}]]></description>
+      {kml_geom}
+    </Placemark>"""
+        )
+
+    kml_doc = f"""<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Land Watcher Saved Parcels</name>
+    <Style id="savedParcel">
+      <LineStyle>
+        <color>ff00aaff</color>
+        <width>2.5</width>
+      </LineStyle>
+      <PolyStyle>
+        <color>5500aaff</color>
+      </PolyStyle>
+      <IconStyle>
+        <color>ff00aaff</color>
+        <scale>1.1</scale>
+      </IconStyle>
+    </Style>
+{chr(10).join(placemarks)}
+  </Document>
+</kml>"""
+
+    return Response(
+        content=kml_doc,
+        media_type="application/vnd.google-earth.kml+xml",
+        headers={"Content-Disposition": 'attachment; filename="land-watcher-saved.kml"'},
     )
 
 

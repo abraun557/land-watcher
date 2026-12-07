@@ -23,6 +23,9 @@
         <a href="/api/watchlist.csv" class="bg-slate-800 hover:bg-slate-700 text-emerald-300 text-sm font-medium px-4 py-2 rounded-lg">
           Export CSV
         </a>
+        <a href="/api/watchlist.kml" class="bg-slate-800 hover:bg-slate-700 text-amber-300 text-sm font-medium px-4 py-2 rounded-lg">
+          Export KML
+        </a>
         {% endif %}
         <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-4 py-2 rounded-lg">
           Map View
