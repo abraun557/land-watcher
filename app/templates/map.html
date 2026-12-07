@@ -61,32 +61,49 @@
       attribution: "Esri World Imagery"
     });
 
-    function arcgisTileLayer(serviceUrl, layerId, attribution) {
+    function arcgisTileLayer(serviceUrl, layerSpec, attribution, opacity = 0.6) {
       const Layer = L.TileLayer.extend({
         getTileUrl: function (coords) {
           const tileBounds = this._tileCoordsToBounds(coords);
           const nw = L.CRS.EPSG3857.project(tileBounds.getNorthWest());
           const se = L.CRS.EPSG3857.project(tileBounds.getSouthEast());
           const bbox = `${nw.x},${se.y},${se.x},${nw.y}`;
+          const layersParam = layerSpec ? `&layers=${layerSpec}` : "";
           return (
             `${serviceUrl}/export?dpi=96&transparent=true&format=png32` +
-            `&layers=show:${layerId}&bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&f=image`
+            `${layersParam}&bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&f=image`
           );
         }
       });
-      return new Layer("", { maxZoom: 19, opacity: 0.65, attribution });
+      return new Layer("", { maxZoom: 19, opacity, attribution });
     }
 
     const wetlands = arcgisTileLayer(
       "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer",
-      "0",
-      "USFWS NWI"
+      "show:0",
+      "USFWS NWI",
+      0.65
     );
 
     const floodplain = arcgisTileLayer(
       "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer",
-      "28",
-      "FEMA NFHL"
+      "show:28",
+      "FEMA NFHL",
+      0.65
+    );
+
+    const publicLands = arcgisTileLayer(
+      "https://dnrmaps.wi.gov/arcgis/rest/services/WM_Public_Access_Lands/WM_Public_Access_Lands_WTM_Ext/MapServer",
+      "",
+      "WI DNR Public Access Lands",
+      0.5
+    );
+
+    const mflOpen = arcgisTileLayer(
+      "https://dnrmaps.wi.gov/arcgis/rest/services/FR_MFL_FCL_Open_Lands/FR_MFL_FCL_Open_Lands_WTM_Ext/MapServer",
+      "",
+      "WI DNR MFL/FCL Open Lands",
+      0.55
     );
 
     const styleNormal = { color: "#10b981", weight: 2, fillColor: "#10b981", fillOpacity: 0.22 };
@@ -123,6 +140,8 @@
       {
         "Parcel Lines": boundaries,
         "Pins": clusters,
+        "Public Lands (State & County)": publicLands,
+        "MFL Open Hunting Land": mflOpen,
         "Wetlands (NWI)": wetlands,
         "FEMA Floodplain": floodplain
       }
