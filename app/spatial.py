@@ -55,7 +55,7 @@ def _query_arcgis_features(client: httpx.Client, url: str, bbox: tuple[float, fl
             "f": out_fmt,
         }
         try:
-            resp = client.get(url, params=params, timeout=15.0)
+            resp = client.get(url, params=params, timeout=6.0)
             if resp.status_code != 200:
                 continue
             data = resp.json()
