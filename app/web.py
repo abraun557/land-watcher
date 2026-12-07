@@ -304,6 +304,133 @@ def map_view(
     )
 
 
+@app.get("/api/listings")
+def api_listings(
+    state: str = "",
+    county: str = "",
+    q: str = "",
+    max_bid: str = "",
+    min_acres: str = "",
+    max_acres: str = "",
+    saved: str = "",
+    show_sold: str = "",
+    hide_redemption: str = "",
+    public_land: str = "",
+    road_only: str = "",
+    limit: int = 100,
+):
+    state = state.strip().upper()
+    county = county.strip()
+    q = q.strip()
+    saved_only = saved.strip() == "1"
+    show_sold_only = show_sold.strip() == "1"
+    hide_redemption_only = hide_redemption.strip() == "1"
+    public_land_only = public_land.strip() == "1"
+    road_frontage_only = road_only.strip() == "1"
+    max_bid_val = _parse_float(max_bid)
+    min_acres_val = _parse_float(min_acres)
+    max_acres_val = _parse_float(max_acres)
+    safe_limit = max(1, min(int(limit), 500))
+
+    bid_expr = "COALESCE(min_bid, NULLIF(metadata->'min_bid', '')::numeric)"
+    acre_expr = "COALESCE(acreage, NULLIF(metadata->'acres', '')::numeric)"
+
+    sql = (
+        "SELECT id, state, county, title, parcel_id, "
+        "COALESCE(metadata->'catalog_url', url), "
+        f"{acre_expr} AS acres_num, "
+        f"{bid_expr} AS bid_num, "
+        "metadata->'bid_display', metadata->'assessed_value', "
+        "metadata->'lat', metadata->'lon', "
+        "is_saved, notes, "
+        f"{SOLD_EXPR} AS is_sold, metadata->'winning_bid', "
+        "COALESCE((metadata->'borders_public_land')::boolean, FALSE), "
+        "COALESCE(metadata->'public_land_name', ''), "
+        "COALESCE((metadata->'borders_mfl')::boolean, FALSE), "
+        "COALESCE((metadata->'has_road_frontage')::boolean, FALSE), "
+        "COALESCE(metadata->'road_name', ''), "
+        "COALESCE(metadata->'spatial_checked_at', '') != '', "
+        f"{REDEMPTION_EXPR} AS is_redemption, "
+        "COALESCE(metadata->'redemption_deadline', ''), "
+        "closing_at "
+        "FROM listings WHERE 1=1"
+    )
+    params: list = []
+    if state:
+        sql += " AND state = %s"
+        params.append(state)
+    if county:
+        sql += " AND county = %s"
+        params.append(county)
+    if q:
+        sql += " AND title ILIKE %s"
+        params.append(f"%{q}%")
+    if max_bid_val is not None:
+        sql += f" AND {bid_expr} <= %s"
+        params.append(max_bid_val)
+    if min_acres_val is not None:
+        sql += f" AND {acre_expr} >= %s"
+        params.append(min_acres_val)
+    if max_acres_val is not None:
+        sql += f" AND {acre_expr} <= %s"
+        params.append(max_acres_val)
+    if saved_only:
+        sql += " AND is_saved = TRUE"
+    if public_land_only:
+        sql += f" AND {PUBLIC_OR_MFL_EXPR}"
+    if road_frontage_only:
+        sql += f" AND {ROAD_FRONTAGE_EXPR}"
+    if not show_sold_only:
+        sql += f" AND NOT {SOLD_EXPR}"
+    if hide_redemption_only:
+        sql += f" AND NOT {REDEMPTION_EXPR}"
+    sql += " ORDER BY is_saved DESC, is_sold ASC, is_redemption ASC, closing_at ASC NULLS LAST, id DESC LIMIT %s;"
+    params.append(safe_limit)
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+
+    items = []
+    for (
+        lid, st, cty, title, pin, url, acres_num, bid_num, bid_disp, assessed,
+        lat, lon, is_saved, notes, is_sold, winning_bid,
+        borders_public, public_name, borders_mfl, has_road, road_name,
+        spatial_checked, is_redemption, redemption_deadline, closing_at
+    ) in rows:
+        items.append(
+            {
+                "id": lid,
+                "state": (st or "").strip(),
+                "county": cty,
+                "title": title,
+                "parcel_id": pin,
+                "url": url,
+                "acres": float(acres_num) if acres_num is not None else None,
+                "min_bid": float(bid_num) if bid_num is not None else None,
+                "bid_display": bid_disp,
+                "assessed_value": assessed,
+                "lat": float(lat) if lat not in (None, "") else None,
+                "lon": float(lon) if lon not in (None, "") else None,
+                "is_saved": bool(is_saved),
+                "notes": notes or "",
+                "is_sold": bool(is_sold),
+                "winning_bid": _fmt_winning_bid(winning_bid),
+                "borders_public_land": bool(borders_public),
+                "public_land_name": public_name,
+                "borders_mfl": bool(borders_mfl),
+                "has_road_frontage": bool(has_road),
+                "road_name": road_name,
+                "spatial_checked": bool(spatial_checked),
+                "is_redemption": bool(is_redemption),
+                "redemption_deadline": redemption_deadline,
+                "closing_at": closing_at.isoformat() if closing_at else None,
+            }
+        )
+    return JSONResponse({"count": len(items), "listings": items})
+
+
 @app.get("/api/parcels.geojson")
 def parcels_geojson(
     county: str = "",
