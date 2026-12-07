@@ -1,125 +1,4 @@
-﻿import json
-import os
-import httpx
-import psycopg
-from app.celery_app import celery_app
-import app.scrapers  # noqa: F401 - triggers plugin registration
-from app.scrapers.base import SCRAPER_REGISTRY
-from app.alerts import dispatch_alerts
-from app.spatial import tag_parcels_spatial
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-WI_PARCELS_QUERY_URL = (
-    "https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/"
-    "Wisconsin_Statewide_Parcels_DB/FeatureServer/0/query"
-)
-WI_PLSS_QQ_QUERY_URL = (
-    "https://dnrmaps.wi.gov/arcgis/rest/services/DW_Map_Dynamic/"
-    "EN_PLSS_Boundaries_WTM_Ext/MapServer/2/query"
-)
-Q_NUM_MAP = {"NE": "1", "NW": "2", "SW": "3", "SE": "4"}
-
-UPSERT_LISTING_SQL = """
-INSERT INTO listings (
-    source_id, external_id, state, county, title,
-    parcel_id, acreage, min_bid, closing_at, url, metadata, raw_hash
-)
-VALUES (
-    %(source_id)s, %(external_id)s, %(state)s, %(county)s, %(title)s,
-    %(parcel_id)s, %(acreage)s, %(min_bid)s, %(closing_at)s, %(url)s, %(metadata)s::jsonb, %(raw_hash)s
-)
-ON CONFLICT (source_id, external_id) DO UPDATE SET
-    title = EXCLUDED.title,
-    parcel_id = COALESCE(EXCLUDED.parcel_id, listings.parcel_id),
-    acreage = COALESCE(EXCLUDED.acreage, listings.acreage),
-    min_bid = EXCLUDED.min_bid,
-    closing_at = EXCLUDED.closing_at,
-    url = EXCLUDED.url,
-    metadata = COALESCE(listings.metadata, '{}'::jsonb) || EXCLUDED.metadata,
-    raw_hash = EXCLUDED.raw_hash,
-    updated_at = NOW()
-WHERE listings.raw_hash IS DISTINCT FROM EXCLUDED.raw_hash
-RETURNING (xmax = 0) AS inserted;
-"""
-
-
-@celery_app.task(bind=True, max_retries=3, default_retry_delay=60)
-def scrape_source(self, slug: str):
-    scraper_cls = SCRAPER_REGISTRY.get(slug)
-    if not scraper_cls:
-        raise ValueError(f"Unknown scraper slug: {slug}")
-
-    with psycopg.connect(DATABASE_URL) as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, base_url FROM sources WHERE slug = %s AND is_active = TRUE;",
-                (slug,),
-            )
-            row = cur.fetchone()
-            if not row:
-                raise ValueError(f"Active source not found in DB: {slug}")
-            source_id, base_url = row
-
-        try:
-            listings = scraper_cls(base_url).run()
-            new_count = 0
-            updated_count = 0
-
-            with conn.cursor() as cur:
-                for item in listings:
-                    cur.execute(
-                        UPSERT_LISTING_SQL,
-                        {
-                            "source_id": source_id,
-                            "external_id": item.external_id,
-                            "state": item.state,
-                            "county": item.county,
-                            "title": item.title,
-                            "parcel_id": item.parcel_id,
-                            "acreage": item.acreage,
-                            "min_bid": item.min_bid,
-                            "closing_at": item.closing_at,
-                            "url": str(item.url),
-                            "metadata": json.dumps(item.metadata),
-                            "raw_hash": item.content_hash(),
-                        },
-                    )
-                    res = cur.fetchone()
-                    if res:
-                        if res[0]:
-                            new_count += 1
-                        else:
-                            updated_count += 1
-
-                cur.execute(
-                    "UPDATE sources SET last_run_at = NOW(), last_status = 'ok' WHERE id = %s;",
-                    (source_id,),
-                )
-            conn.commit()
-
-            alerts_sent = dispatch_alerts()
-            if new_count > 0 or updated_count > 0:
-                geocode_wi_parcels.delay(limit=500)
-
-            return {
-                "slug": slug,
-                "found": len(listings),
-                "new": new_count,
-                "updated": updated_count,
-                "alerts_sent": alerts_sent,
-            }
-
-        except Exception as exc:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE sources SET last_run_at = NOW(), last_status = 'error' WHERE id = %s;",
-                    (source_id,),
-                )
-            conn.commit()
-            raise self.retry(exc=exc)
-
-
-def _geocode_plss_parcels(conn, client: httpx.Client, limit: int) -> tuple[int, int]:
+﻿def _geocode_plss_parcels(conn, client: httpx.Client, limit: int) -> tuple[int, int]:
     checked = 0
     geocoded = 0
 
@@ -153,7 +32,7 @@ def _geocode_plss_parcels(conn, client: httpx.Client, limit: int) -> tuple[int, 
 
     for (twp, rng, rng_dir, sec), items in by_section.items():
         checked += len(items)
-        dir_code = 4 if rng_dir == "W" else 2
+        dir_code = 2 if rng_dir == "W" else 4
         where = (
             f"PLSS_TWN_ID = {twp} AND PLSS_RNG_ID = {rng} "
             f"AND PLSS_RNG_DIR_NUM_CODE = {dir_code} AND PLSS_SCTN_ID = {sec}"
@@ -257,11 +136,15 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, county, COALESCE(parcel_id, metadata->>'tax_id') AS pin
+                SELECT
+                    id,
+                    county,
+                    COALESCE(parcel_id, metadata->>'tax_id') AS pin,
+                    NULLIF(metadata->>'alt_tax_id', '') AS alt_pin
                 FROM listings
                 WHERE state = 'WI'
                   AND boundary IS NULL
-                  AND COALESCE(parcel_id, metadata->>'tax_id') IS NOT NULL
+                  AND COALESCE(parcel_id, metadata->>'tax_id', metadata->>'alt_tax_id') IS NOT NULL
                 ORDER BY id DESC
                 LIMIT %s;
                 """,
@@ -269,18 +152,29 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
             )
             rows = cur.fetchall()
 
-        by_county: dict[str, list[tuple[int, str]]] = {}
-        for lid, county, pin in rows:
-            clean_pin = pin.strip()
-            if clean_pin:
-                by_county.setdefault(county.strip().upper(), []).append((lid, clean_pin))
+        by_county: dict[str, list[tuple[int, list[str]]]] = {}
+        for lid, county, pin, alt_pin in rows:
+            candidates: list[str] = []
+            for raw in (pin, alt_pin):
+                if not raw:
+                    continue
+                cleaned = raw.strip()
+                stripped = cleaned.replace("-", "").replace(".", "").replace(" ", "")
+                for cand in (cleaned, stripped):
+                    if cand and cand not in candidates:
+                        candidates.append(cand)
+            if candidates:
+                by_county.setdefault(county.strip().upper(), []).append((lid, candidates))
 
         with httpx.Client(timeout=30.0) as client:
             for county_upper, items in by_county.items():
-                for i in range(0, len(items), 30):
-                    batch = items[i : i + 30]
+                for i in range(0, len(items), 25):
+                    batch = items[i : i + 25]
                     checked += len(batch)
-                    pin_map = {pin: lid for lid, pin in batch}
+                    pin_map: dict[str, int] = {}
+                    for lid, cands in batch:
+                        for cand in cands:
+                            pin_map[cand] = lid
                     in_clause = ",".join(f"'{p.replace(chr(39), '')}'" for p in pin_map)
                     where = (
                         f"UPPER(CONAME) = '{county_upper}' "
@@ -319,6 +213,7 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                             extra_meta = {
                                 "assessed_value": props.get("CNTASSDVALUE"),
                                 "prop_class": props.get("PROPCLASS"),
+                                "geocode_precision": "parcel_pin",
                             }
                             cur.execute(
                                 """
@@ -332,7 +227,7 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                                 SET
                                     boundary = pt.geom,
                                     location = pt.p,
-                                    acreage = COALESCE(acreage, %s),
+                                    acreage = COALESCE(NULLIF(acreage, 0), %s),
                                     metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb || jsonb_build_object(
                                         'lat', ROUND(ST_Y(pt.p)::numeric, 6),
                                         'lon', ROUND(ST_X(pt.p)::numeric, 6)
