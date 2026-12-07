@@ -17,6 +17,11 @@ SOLD_EXPR = (
     "OR STRPOS(LOWER(l.title), '[sold') > 0)"
 )
 
+REDEMPTION_EXPR = (
+    "(COALESCE(l.metadata->>'status', '') = 'redemption' "
+    "OR STRPOS(LOWER(l.title), '[redemption') > 0)"
+)
+
 
 def ensure_alert_rule_columns(cur) -> None:
     cur.execute(
@@ -24,7 +29,8 @@ def ensure_alert_rule_columns(cur) -> None:
         ALTER TABLE alert_rules
             ADD COLUMN IF NOT EXISTS require_public_land BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS require_mfl BOOLEAN NOT NULL DEFAULT FALSE,
-            ADD COLUMN IF NOT EXISTS require_road_frontage BOOLEAN NOT NULL DEFAULT FALSE;
+            ADD COLUMN IF NOT EXISTS require_road_frontage BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS include_redemption BOOLEAN NOT NULL DEFAULT FALSE;
         """
     )
 
@@ -139,6 +145,10 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
          AND (
                NOT COALESCE(r.require_road_frontage, FALSE)
                OR COALESCE((l.metadata->>'has_road_frontage')::boolean, FALSE) = TRUE
+             )
+         AND (
+               COALESCE(r.include_redemption, FALSE) = TRUE
+               OR NOT {REDEMPTION_EXPR}
              )
         LEFT JOIN alert_deliveries d
           ON d.rule_id = r.id

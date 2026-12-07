@@ -30,7 +30,7 @@
           Export KML
         </a>
         {% endif %}
-        <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only or show_sold or public_land or road_only %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% if show_sold %}&show_sold=1{% endif %}{% if public_land %}&public_land=1{% endif %}{% if road_only %}&road_only=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-3.5 py-2 rounded-lg">
+        <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only or show_sold or hide_redemption or public_land or road_only %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% if show_sold %}&show_sold=1{% endif %}{% if hide_redemption %}&hide_redemption=1{% endif %}{% if public_land %}&public_land=1{% endif %}{% if road_only %}&road_only=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-3.5 py-2 rounded-lg">
           Map View
         </a>
         <form method="post" action="/spatial-tag">
@@ -51,7 +51,7 @@
       </div>
     </div>
 
-    {% set filter_qs = (('&max_bid=' ~ max_bid) if max_bid else '') ~ (('&min_acres=' ~ min_acres) if min_acres else '') ~ ('&show_sold=1' if show_sold else '') ~ ('&public_land=1' if public_land else '') ~ ('&road_only=1' if road_only else '') %}
+    {% set filter_qs = (('&max_bid=' ~ max_bid) if max_bid else '') ~ (('&min_acres=' ~ min_acres) if min_acres else '') ~ ('&show_sold=1' if show_sold else '') ~ ('&hide_redemption=1' if hide_redemption else '') ~ ('&public_land=1' if public_land else '') ~ ('&road_only=1' if road_only else '') %}
     <div class="flex flex-wrap items-center justify-between gap-4">
       <nav class="flex items-center gap-2 text-sm text-slate-400">
         <a href="/{% if filter_qs %}?{{ filter_qs[1:] }}{% endif %}" class="hover:text-slate-100 {% if view_mode == 'states' %}text-slate-100 font-semibold{% endif %}">States</a>
@@ -85,11 +85,15 @@
           <span>Road Frontage</span>
         </label>
         <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 cursor-pointer">
+          <input type="checkbox" name="hide_redemption" value="1" {% if hide_redemption %}checked{% endif %} class="accent-purple-400" />
+          <span>Hide Redemption</span>
+        </label>
+        <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 cursor-pointer">
           <input type="checkbox" name="show_sold" value="1" {% if show_sold %}checked{% endif %} class="accent-rose-500" />
           <span>Show Sold</span>
         </label>
         <button type="submit" class="bg-slate-800 hover:bg-slate-700 px-3.5 py-2 rounded-lg text-sm font-medium">Filter</button>
-        {% if query or max_bid or min_acres or saved_only or show_sold or public_land or road_only %}
+        {% if query or max_bid or min_acres or saved_only or show_sold or hide_redemption or public_land or road_only %}
         <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county }}{% endif %}{% endif %}" class="bg-slate-900 border border-slate-700 hover:bg-slate-800 px-3 py-2 rounded-lg text-sm text-slate-300">Clear</a>
         {% endif %}
       </form>
@@ -148,7 +152,7 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800">
-          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked in listings %}
+          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked, is_redemption, redemption_deadline in listings %}
           <tr class="hover:bg-slate-800/40 {{ 'opacity-60' if is_sold else '' }}">
             <td class="px-3 py-3 text-center">
               <button type="button" onclick="toggleRowSave(this, {{ id }})" data-saved="{{ '1' if is_saved else '0' }}" class="text-base {{ 'text-amber-400' if is_saved else 'text-slate-600 hover:text-amber-300' }}">
@@ -164,6 +168,11 @@
                 {% if is_sold %}
                 <span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">
                   Sold{% if winning_bid %} {{ winning_bid }}{% endif %}
+                </span>
+                {% endif %}
+                {% if is_redemption %}
+                <span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">
+                  Redemption{% if redemption_deadline %} ({{ redemption_deadline }}){% endif %}
                 </span>
                 {% endif %}
                 {% if borders_public %}
@@ -250,11 +259,15 @@
             <input type="checkbox" name="require_road_frontage" value="1" class="accent-sky-400" />
             <span>Road Frontage</span>
           </label>
+          <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 cursor-pointer">
+            <input type="checkbox" name="include_redemption" value="1" class="accent-purple-400" />
+            <span>Include Redemption</span>
+          </label>
         </div>
       </form>
 
       <div class="space-y-2">
-        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road in rules %}
+        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption in rules %}
         <div class="flex items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-sm">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <span class="font-medium">{{ r_name }}</span>
@@ -273,6 +286,9 @@
             {% endif %}
             {% if r_road %}
             <span class="text-xs bg-sky-950 text-sky-300 border border-sky-800 px-2 py-0.5 rounded">Road Frontage</span>
+            {% endif %}
+            {% if r_redemption %}
+            <span class="text-xs bg-purple-950 text-purple-300 border border-purple-800 px-2 py-0.5 rounded">Includes Redemption</span>
             {% endif %}
             <span class="text-xs bg-amber-950 text-amber-300 px-2 py-0.5 rounded">{{ '24h End' if r_trigger == 'ending_24h' else ('New' if r_trigger == 'new' else 'New + 24h') }}</span>
             <span class="text-xs bg-slate-800 px-2 py-0.5 rounded uppercase">{{ r_channel }}</span>
