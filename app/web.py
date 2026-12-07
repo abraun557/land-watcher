@@ -81,14 +81,14 @@ def dashboard(
     max_bid: str = "",
     min_acres: str = "",
     saved: str = "",
-    hide_sold: str = "",
+    show_sold: str = "",
     test: str = "",
 ):
     state = state.strip().upper()
     county = county.strip()
     q = q.strip()
     saved_only = saved.strip() == "1"
-    hide_sold_only = hide_sold.strip() == "1"
+    show_sold_only = show_sold.strip() == "1"
     max_bid_val = _parse_float(max_bid)
     min_acres_val = _parse_float(min_acres)
 
@@ -120,7 +120,7 @@ def dashboard(
                 if min_acres_val is not None:
                     sql += f" AND {acre_expr} >= %s"
                     params.append(min_acres_val)
-                if hide_sold_only:
+                if not show_sold_only:
                     sql += f" AND NOT {SOLD_EXPR}"
                 sql += " GROUP BY state ORDER BY state ASC;"
                 cur.execute(sql, params)
@@ -138,7 +138,7 @@ def dashboard(
                 if min_acres_val is not None:
                     sql += f" AND {acre_expr} >= %s"
                     params.append(min_acres_val)
-                if hide_sold_only:
+                if not show_sold_only:
                     sql += f" AND NOT {SOLD_EXPR}"
                 sql += " GROUP BY county ORDER BY county ASC;"
                 cur.execute(sql, params)
@@ -173,7 +173,7 @@ def dashboard(
                     params.append(min_acres_val)
                 if saved_only:
                     sql += " AND is_saved = TRUE"
-                if hide_sold_only:
+                if not show_sold_only:
                     sql += f" AND NOT {SOLD_EXPR}"
                 sql += " ORDER BY is_saved DESC, is_sold ASC, closing_at ASC NULLS LAST, id DESC LIMIT 200;"
                 cur.execute(sql, params)
@@ -197,7 +197,7 @@ def dashboard(
             "max_bid": max_bid,
             "min_acres": min_acres,
             "saved_only": saved_only,
-            "hide_sold": hide_sold_only,
+            "show_sold": show_sold_only,
             "states_summary": states_summary,
             "counties_summary": counties_summary,
             "listings": listings,
@@ -217,7 +217,7 @@ def map_view(
     max_bid: str = "",
     min_acres: str = "",
     saved: str = "",
-    hide_sold: str = "",
+    show_sold: str = "",
 ):
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
@@ -236,7 +236,7 @@ def map_view(
             "max_bid": max_bid,
             "min_acres": min_acres,
             "saved_only": saved.strip() == "1",
-            "hide_sold": hide_sold.strip() == "1",
+            "show_sold": show_sold.strip() == "1",
             "counties": counties,
         },
     )
@@ -249,12 +249,12 @@ def parcels_geojson(
     max_bid: str = "",
     min_acres: str = "",
     saved: str = "",
-    hide_sold: str = "",
+    show_sold: str = "",
 ):
     county = county.strip()
     q = q.strip()
     saved_only = saved.strip() == "1"
-    hide_sold_only = hide_sold.strip() == "1"
+    show_sold_only = show_sold.strip() == "1"
     max_bid_val = _parse_float(max_bid)
     min_acres_val = _parse_float(min_acres)
 
@@ -284,7 +284,7 @@ def parcels_geojson(
         params.append(min_acres_val)
     if saved_only:
         sql += " AND is_saved = TRUE"
-    if hide_sold_only:
+    if not show_sold_only:
         sql += f" AND NOT {SOLD_EXPR}"
     sql += " ORDER BY id DESC LIMIT 3000;"
 

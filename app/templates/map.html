@@ -39,8 +39,8 @@
         <span>Saved</span>
       </label>
       <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 cursor-pointer shrink-0">
-        <input id="f-hide-sold" type="checkbox" {% if hide_sold %}checked{% endif %} class="accent-emerald-500" />
-        <span>Hide Sold</span>
+        <input id="f-show-sold" type="checkbox" {% if show_sold %}checked{% endif %} class="accent-rose-500" />
+        <span>Show Sold</span>
       </label>
       <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium shrink-0">Apply</button>
       <button type="button" id="f-clear" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg text-sm shrink-0">Clear</button>
@@ -209,14 +209,14 @@
       const minAcres = document.getElementById("f-min-acres").value.trim();
       const maxBid = document.getElementById("f-max-bid").value.trim();
       const saved = document.getElementById("f-saved").checked;
-      const hideSold = document.getElementById("f-hide-sold").checked;
+      const showSold = document.getElementById("f-show-sold").checked;
 
       if (county) params.set("county", county);
       if (q) params.set("q", q);
       if (minAcres) params.set("min_acres", minAcres);
       if (maxBid) params.set("max_bid", maxBid);
       if (saved) params.set("saved", "1");
-      if (hideSold) params.set("hide_sold", "1");
+      if (showSold) params.set("show_sold", "1");
 
       const countEl = document.getElementById("parcel-count");
       countEl.textContent = "Loading...";
@@ -256,7 +256,7 @@
       document.getElementById("f-min-acres").value = "";
       document.getElementById("f-max-bid").value = "";
       document.getElementById("f-saved").checked = false;
-      document.getElementById("f-hide-sold").checked = false;
+      document.getElementById("f-show-sold").checked = false;
       loadParcels();
     });
 

@@ -27,7 +27,7 @@
           Export KML
         </a>
         {% endif %}
-        <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only or hide_sold %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% if hide_sold %}&hide_sold=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-4 py-2 rounded-lg">
+        <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only or show_sold %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% if show_sold %}&show_sold=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-4 py-2 rounded-lg">
           Map View
         </a>
         <form method="post" action="/geocode">
@@ -43,7 +43,7 @@
       </div>
     </div>
 
-    {% set filter_qs = (('&max_bid=' ~ max_bid) if max_bid else '') ~ (('&min_acres=' ~ min_acres) if min_acres else '') ~ ('&hide_sold=1' if hide_sold else '') %}
+    {% set filter_qs = (('&max_bid=' ~ max_bid) if max_bid else '') ~ (('&min_acres=' ~ min_acres) if min_acres else '') ~ ('&show_sold=1' if show_sold else '') %}
     <div class="flex flex-wrap items-center justify-between gap-4">
       <nav class="flex items-center gap-2 text-sm text-slate-400">
         <a href="/{% if filter_qs %}?{{ filter_qs[1:] }}{% endif %}" class="hover:text-slate-100 {% if view_mode == 'states' %}text-slate-100 font-semibold{% endif %}">States</a>
@@ -69,11 +69,11 @@
         <input type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-28" />
         <input type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-32" />
         <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 cursor-pointer">
-          <input type="checkbox" name="hide_sold" value="1" {% if hide_sold %}checked{% endif %} class="accent-emerald-500" />
-          <span>Hide Sold</span>
+          <input type="checkbox" name="show_sold" value="1" {% if show_sold %}checked{% endif %} class="accent-rose-500" />
+          <span>Show Sold</span>
         </label>
         <button type="submit" class="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-lg text-sm font-medium">Filter</button>
-        {% if query or max_bid or min_acres or saved_only or hide_sold %}
+        {% if query or max_bid or min_acres or saved_only or show_sold %}
         <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county }}{% endif %}{% endif %}" class="bg-slate-900 border border-slate-700 hover:bg-slate-800 px-3 py-2 rounded-lg text-sm text-slate-300">Clear</a>
         {% endif %}
       </form>
