@@ -16,6 +16,9 @@
         {% elif test_status == 'error' %}
         <span class="text-xs bg-rose-950 text-rose-300 border border-rose-800 px-3 py-1.5 rounded-lg">Test failed</span>
         {% endif %}
+        <a href="/map{% if selected_county or min_acres or max_bid or query %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-4 py-2 rounded-lg">
+          Map View
+        </a>
         <form method="post" action="/geocode">
           <button type="submit" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-4 py-2 rounded-lg">
             Geocode PINs

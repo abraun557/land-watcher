@@ -1,7 +1,7 @@
 ﻿import os
 import psycopg
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import PlainTextResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from app.alerts import send_test_alert
 from app.tasks import geocode_wi_parcels, scrape_source
@@ -163,6 +163,98 @@ def dashboard(
             "test_status": test,
         },
     )
+
+
+@app.get("/map")
+def map_view(
+    request: Request,
+    state: str = "WI",
+    county: str = "",
+    q: str = "",
+    max_bid: str = "",
+    min_acres: str = "",
+):
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT county FROM listings WHERE location IS NOT NULL ORDER BY county ASC;"
+            )
+            counties = [row[0] for row in cur.fetchall()]
+
+    return templates.TemplateResponse(
+        request,
+        "map.html",
+        {
+            "selected_state": state.strip().upper(),
+            "selected_county": county.strip(),
+            "query": q.strip(),
+            "max_bid": max_bid,
+            "min_acres": min_acres,
+            "counties": counties,
+        },
+    )
+
+
+@app.get("/api/parcels.geojson")
+def parcels_geojson(
+    county: str = "",
+    q: str = "",
+    max_bid: str = "",
+    min_acres: str = "",
+):
+    county = county.strip()
+    q = q.strip()
+    max_bid_val = _parse_float(max_bid)
+    min_acres_val = _parse_float(min_acres)
+
+    bid_expr = "COALESCE(min_bid, NULLIF(metadata->>'min_bid', '')::numeric)"
+    acre_expr = "COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric)"
+
+    sql = (
+        "SELECT id, county, title, COALESCE(metadata->>'catalog_url', url), "
+        "COALESCE(metadata->>'acres_display', CASE WHEN acreage IS NOT NULL THEN ROUND(acreage, 2)::text || ' ac' END), "
+        "metadata->>'bid_display', metadata->>'assessed_value', "
+        "ST_X(location::geometry), ST_Y(location::geometry) "
+        "FROM listings WHERE location IS NOT NULL"
+    )
+    params: list = []
+    if county:
+        sql += " AND county = %s"
+        params.append(county)
+    if q:
+        sql += " AND title ILIKE %s"
+        params.append(f"%{q}%")
+    if max_bid_val is not None:
+        sql += f" AND {bid_expr} <= %s"
+        params.append(max_bid_val)
+    if min_acres_val is not None:
+        sql += f" AND {acre_expr} >= %s"
+        params.append(min_acres_val)
+    sql += " ORDER BY id DESC LIMIT 3000;"
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+
+    features = [
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [float(lon), float(lat)]},
+            "properties": {
+                "id": lid,
+                "county": cty,
+                "title": title,
+                "url": url,
+                "acres": acres,
+                "bid": bid,
+                "assessed": assessed,
+            },
+        }
+        for lid, cty, title, url, acres, bid, assessed, lon, lat in rows
+        if lon is not None and lat is not None
+    ]
+    return JSONResponse({"type": "FeatureCollection", "features": features})
 
 
 @app.post("/scrape")

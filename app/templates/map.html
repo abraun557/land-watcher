@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Land Watcher — Map</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <style>
+    html, body { height: 100%; margin: 0; }
+    #map { height: calc(100vh - 64px); width: 100%; background: #020617; }
+    .leaflet-popup-content-wrapper { background: #0f172a; color: #f1f5f9; border: 1px solid #334155; border-radius: 0.75rem; }
+    .leaflet-popup-tip { background: #0f172a; }
+    .leaflet-popup-content { margin: 12px 14px; font-size: 13px; line-height: 1.45; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 overflow-hidden">
+  <header class="h-16 px-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-950">
+    <div class="flex items-center gap-3 shrink-0">
+      <a href="/" class="text-lg font-bold tracking-tight hover:text-emerald-400">Land Watcher</a>
+      <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county|urlencode }}{% endif %}{% endif %}" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg font-medium">List View</a>
+      <span id="parcel-count" class="text-xs bg-emerald-950 text-emerald-300 border border-emerald-800 px-2.5 py-1 rounded-full font-medium">Loading...</span>
+    </div>
+
+    <form id="map-filter-form" class="flex items-center gap-2 overflow-x-auto">
+      <select id="f-county" name="county" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm">
+        <option value="">All Counties</option>
+        {% for cty in counties %}
+        <option value="{{ cty }}" {% if cty == selected_county %}selected{% endif %}>{{ cty }}</option>
+        {% endfor %}
+      </select>
+      <input id="f-q" type="text" name="q" value="{{ query }}" placeholder="Search..." class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-40" />
+      <input id="f-min-acres" type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-24" />
+      <input id="f-max-bid" type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-28" />
+      <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium shrink-0">Apply</button>
+      <button type="button" id="f-clear" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg text-sm shrink-0">Clear</button>
+    </form>
+  </header>
+
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script>
+    const street = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap"
+    });
+    const satellite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+      maxZoom: 19,
+      attribution: "Esri World Imagery"
+    });
+
+    const map = L.map("map", { center: [44.78, -89.82], zoom: 7, layers: [satellite] });
+    L.control.layers({ "Satellite": satellite, "Street": street }).addTo(map);
+
+    const clusters = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45 });
+    map.addLayer(clusters);
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    async function loadParcels() {
+      const params = new URLSearchParams();
+      const county = document.getElementById("f-county").value.trim();
+      const q = document.getElementById("f-q").value.trim();
+      const minAcres = document.getElementById("f-min-acres").value.trim();
+      const maxBid = document.getElementById("f-max-bid").value.trim();
+
+      if (county) params.set("county", county);
+      if (q) params.set("q", q);
+      if (minAcres) params.set("min_acres", minAcres);
+      if (maxBid) params.set("max_bid", maxBid);
+
+      const countEl = document.getElementById("parcel-count");
+      countEl.textContent = "Loading...";
+
+      const res = await fetch(`/api/parcels.geojson?${params.toString()}`);
+      const geojson = await res.json();
+
+      clusters.clearLayers();
+      const bounds = [];
+
+      for (const feat of geojson.features) {
+        const [lon, lat] = feat.geometry.coordinates;
+        const p = feat.properties;
+        bounds.push([lat, lon]);
+
+        const meta = [
+          p.county ? `${esc(p.county)} County` : null,
+          p.acres ? esc(p.acres) : null,
+          p.bid ? esc(p.bid) : null,
+          p.assessed ? `Assessed $${Number(p.assessed).toLocaleString()}` : null
+        ].filter(Boolean).join(" &middot; ");
+
+        const popup = `
+          <div class="space-y-1.5 max-w-xs">
+            <div class="font-semibold text-slate-100">${esc(p.title)}</div>
+            <div class="text-xs text-emerald-300">${meta}</div>
+            <div class="flex items-center gap-3 pt-1 text-xs">
+              <a href="${esc(p.url)}" target="_blank" class="text-sky-400 hover:underline font-medium">Listing / PDF</a>
+              <a href="https://www.google.com/maps?q=${lat},${lon}" target="_blank" class="text-emerald-400 hover:underline font-medium">Google Maps</a>
+            </div>
+          </div>
+        `;
+        clusters.addLayer(L.marker([lat, lon]).bindPopup(popup));
+      }
+
+      countEl.textContent = `${geojson.features.length} mapped`;
+      if (bounds.length > 0) {
+        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+      }
+    }
+
+    document.getElementById("map-filter-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      loadParcels();
+    });
+
+    document.getElementById("f-clear").addEventListener("click", () => {
+      document.getElementById("f-county").value = "";
+      document.getElementById("f-q").value = "";
+      document.getElementById("f-min-acres").value = "";
+      document.getElementById("f-max-bid").value = "";
+      loadParcels();
+    });
+
+    loadParcels();
+  </script>
+</body>
+</html>
