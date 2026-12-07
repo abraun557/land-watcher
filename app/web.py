@@ -4,11 +4,12 @@ import json
 import os
 from xml.sax.saxutils import escape as xml_escape
 import psycopg
-from fastapi import FastAPI, Form, Request
+from fastapi import BackgroundTasks, FastAPI, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from app.alerts import send_test_alert
+from app.spatial import tag_parcels_spatial
 from app.tasks import geocode_wi_parcels, scrape_source
 
 DATABASE_URL = os.getenv("DATABASE_URL")
@@ -23,6 +24,13 @@ SOLD_EXPR = (
     "OR (closing_at IS NOT NULL AND closing_at < NOW()) "
     "OR STRPOS(LOWER(title), '[sold') > 0)"
 )
+
+PUBLIC_OR_MFL_EXPR = (
+    "(COALESCE((metadata->>'borders_public_land')::boolean, FALSE) "
+    "OR COALESCE((metadata->>'borders_mfl')::boolean, FALSE))"
+)
+
+ROAD_FRONTAGE_EXPR = "COALESCE((metadata->>'has_road_frontage')::boolean, FALSE)"
 
 SW_JS = """
 self.addEventListener('push', event => {
@@ -82,20 +90,25 @@ def dashboard(
     min_acres: str = "",
     saved: str = "",
     show_sold: str = "",
+    public_land: str = "",
+    road_only: str = "",
     test: str = "",
+    spatial: str = "",
 ):
     state = state.strip().upper()
     county = county.strip()
     q = q.strip()
     saved_only = saved.strip() == "1"
     show_sold_only = show_sold.strip() == "1"
+    public_land_only = public_land.strip() == "1"
+    road_frontage_only = road_only.strip() == "1"
     max_bid_val = _parse_float(max_bid)
     min_acres_val = _parse_float(min_acres)
 
     bid_expr = "COALESCE(min_bid, NULLIF(metadata->>'min_bid', '')::numeric)"
     acre_expr = "COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric)"
 
-    if saved_only or q or (state and county):
+    if saved_only or public_land_only or road_frontage_only or q or (state and county):
         view_mode = "parcels"
     elif state:
         view_mode = "counties"
@@ -152,7 +165,13 @@ def dashboard(
                     "metadata->>'bid_display', "
                     "metadata->>'catalog_url', "
                     "metadata->>'lat', metadata->>'lon', "
-                    f"is_saved, notes, {SOLD_EXPR} AS is_sold, metadata->>'winning_bid' "
+                    f"is_saved, notes, {SOLD_EXPR} AS is_sold, metadata->>'winning_bid', "
+                    "COALESCE((metadata->>'borders_public_land')::boolean, FALSE), "
+                    "COALESCE(metadata->>'public_land_name', ''), "
+                    "COALESCE((metadata->>'borders_mfl')::boolean, FALSE), "
+                    "COALESCE((metadata->>'has_road_frontage')::boolean, FALSE), "
+                    "COALESCE(metadata->>'road_name', ''), "
+                    "COALESCE(metadata->>'spatial_checked_at', '') != '' "
                     "FROM listings WHERE 1=1"
                 )
                 params = []
@@ -173,12 +192,16 @@ def dashboard(
                     params.append(min_acres_val)
                 if saved_only:
                     sql += " AND is_saved = TRUE"
+                if public_land_only:
+                    sql += f" AND {PUBLIC_OR_MFL_EXPR}"
+                if road_frontage_only:
+                    sql += f" AND {ROAD_FRONTAGE_EXPR}"
                 if not show_sold_only:
                     sql += f" AND NOT {SOLD_EXPR}"
                 sql += " ORDER BY is_saved DESC, is_sold ASC, closing_at ASC NULLS LAST, id DESC LIMIT 200;"
                 cur.execute(sql, params)
                 for row in cur.fetchall():
-                    listings.append((*row[:15], _fmt_winning_bid(row[15])))
+                    listings.append((*row[:15], _fmt_winning_bid(row[15]), *row[16:]))
 
             cur.execute(
                 "SELECT id, name, state, county, max_bid, channel, target, trigger_type, min_acreage "
@@ -198,12 +221,15 @@ def dashboard(
             "min_acres": min_acres,
             "saved_only": saved_only,
             "show_sold": show_sold_only,
+            "public_land": public_land_only,
+            "road_only": road_frontage_only,
             "states_summary": states_summary,
             "counties_summary": counties_summary,
             "listings": listings,
             "rules": rules,
             "vapid_public_key": VAPID_PUBLIC_KEY,
             "test_status": test,
+            "spatial_status": spatial,
         },
     )
 
@@ -218,6 +244,8 @@ def map_view(
     min_acres: str = "",
     saved: str = "",
     show_sold: str = "",
+    public_land: str = "",
+    road_only: str = "",
 ):
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
@@ -237,6 +265,8 @@ def map_view(
             "min_acres": min_acres,
             "saved_only": saved.strip() == "1",
             "show_sold": show_sold.strip() == "1",
+            "public_land": public_land.strip() == "1",
+            "road_only": road_only.strip() == "1",
             "counties": counties,
         },
     )
@@ -250,11 +280,15 @@ def parcels_geojson(
     min_acres: str = "",
     saved: str = "",
     show_sold: str = "",
+    public_land: str = "",
+    road_only: str = "",
 ):
     county = county.strip()
     q = q.strip()
     saved_only = saved.strip() == "1"
     show_sold_only = show_sold.strip() == "1"
+    public_land_only = public_land.strip() == "1"
+    road_frontage_only = road_only.strip() == "1"
     max_bid_val = _parse_float(max_bid)
     min_acres_val = _parse_float(min_acres)
 
@@ -266,7 +300,13 @@ def parcels_geojson(
         "COALESCE(metadata->>'acres_display', CASE WHEN acreage IS NOT NULL THEN ROUND(acreage, 2)::text || ' ac' END), "
         "metadata->>'bid_display', metadata->>'assessed_value', "
         "ST_X(location::geometry), ST_Y(location::geometry), "
-        f"ST_AsGeoJSON(boundary), is_saved, notes, {SOLD_EXPR} AS is_sold, metadata->>'winning_bid' "
+        f"ST_AsGeoJSON(boundary), is_saved, notes, {SOLD_EXPR} AS is_sold, metadata->>'winning_bid', "
+        "COALESCE((metadata->>'borders_public_land')::boolean, FALSE), "
+        "COALESCE(metadata->>'public_land_name', ''), "
+        "COALESCE((metadata->>'borders_mfl')::boolean, FALSE), "
+        "COALESCE((metadata->>'has_road_frontage')::boolean, FALSE), "
+        "COALESCE(metadata->>'road_name', ''), "
+        "COALESCE(metadata->>'spatial_checked_at', '') != '' "
         "FROM listings WHERE location IS NOT NULL"
     )
     params: list = []
@@ -284,6 +324,10 @@ def parcels_geojson(
         params.append(min_acres_val)
     if saved_only:
         sql += " AND is_saved = TRUE"
+    if public_land_only:
+        sql += f" AND {PUBLIC_OR_MFL_EXPR}"
+    if road_frontage_only:
+        sql += f" AND {ROAD_FRONTAGE_EXPR}"
     if not show_sold_only:
         sql += f" AND NOT {SOLD_EXPR}"
     sql += " ORDER BY id DESC LIMIT 3000;"
@@ -294,7 +338,11 @@ def parcels_geojson(
             rows = cur.fetchall()
 
     features = []
-    for lid, cty, title, url, acres, bid, assessed, lon, lat, boundary_json, is_saved, notes, is_sold, winning_bid in rows:
+    for (
+        lid, cty, title, url, acres, bid, assessed, lon, lat, boundary_json,
+        is_saved, notes, is_sold, winning_bid,
+        borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked
+    ) in rows:
         if lon is None or lat is None:
             continue
         geom = json.loads(boundary_json) if boundary_json else {
@@ -319,6 +367,12 @@ def parcels_geojson(
                     "notes": notes or "",
                     "is_sold": bool(is_sold),
                     "winning_bid": _fmt_winning_bid(winning_bid),
+                    "borders_public_land": bool(borders_public),
+                    "public_land_name": public_name,
+                    "borders_mfl": bool(borders_mfl),
+                    "has_road_frontage": bool(has_road),
+                    "road_name": road_name,
+                    "spatial_checked": bool(spatial_checked),
                 },
             }
         )
@@ -363,6 +417,11 @@ def export_watchlist_csv():
                     closing_at,
                     COALESCE(metadata->>'lat', ''),
                     COALESCE(metadata->>'lon', ''),
+                    COALESCE(metadata->>'borders_public_land', ''),
+                    COALESCE(metadata->>'public_land_name', ''),
+                    COALESCE(metadata->>'borders_mfl', ''),
+                    COALESCE(metadata->>'has_road_frontage', ''),
+                    COALESCE(metadata->>'road_name', ''),
                     COALESCE(metadata->>'catalog_url', url, ''),
                     COALESCE(notes, '')
                 FROM listings
@@ -384,11 +443,19 @@ def export_watchlist_csv():
         "Closing At",
         "Latitude",
         "Longitude",
+        "Public Land",
+        "Public Land Name",
+        "MFL Open",
+        "Road Frontage",
+        "Road Name",
         "Google Maps",
         "Listing URL",
         "Notes",
     ])
-    for county, pin, title, acres, min_bid, assessed, closing_at, lat, lon, url, notes in rows:
+    for (
+        county, pin, title, acres, min_bid, assessed, closing_at, lat, lon,
+        pub_land, pub_name, mfl, road, road_name, url, notes
+    ) in rows:
         maps_url = f"https://www.google.com/maps?q={lat},{lon}" if lat and lon else ""
         close_str = closing_at.strftime("%Y-%m-%d %H:%M") if closing_at else ""
         writer.writerow([
@@ -401,6 +468,11 @@ def export_watchlist_csv():
             close_str,
             lat,
             lon,
+            pub_land,
+            pub_name,
+            mfl,
+            road,
+            road_name,
             maps_url,
             url,
             notes,
@@ -509,6 +581,12 @@ def trigger_scrape():
 def trigger_geocode():
     geocode_wi_parcels.delay(limit=1000)
     return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/spatial-tag")
+def trigger_spatial_tag(background_tasks: BackgroundTasks):
+    background_tasks.add_task(tag_parcels_spatial, limit=500)
+    return RedirectResponse(url="/?spatial=started", status_code=303)
 
 
 @app.post("/alerts")

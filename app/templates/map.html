@@ -31,19 +31,27 @@
         <option value="{{ cty }}" {% if cty == selected_county %}selected{% endif %}>{{ cty }}</option>
         {% endfor %}
       </select>
-      <input id="f-q" type="text" name="q" value="{{ query }}" placeholder="Search..." class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-32" />
-      <input id="f-min-acres" type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-24" />
-      <input id="f-max-bid" type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-28" />
-      <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 cursor-pointer shrink-0">
+      <input id="f-q" type="text" name="q" value="{{ query }}" placeholder="Search..." class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-28" />
+      <input id="f-min-acres" type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min ac" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-20" />
+      <input id="f-max-bid" type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max $" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-24" />
+      <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
+        <input id="f-public" type="checkbox" {% if public_land %}checked{% endif %} class="accent-teal-400" />
+        <span>Public/MFL</span>
+      </label>
+      <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
+        <input id="f-road" type="checkbox" {% if road_only %}checked{% endif %} class="accent-sky-400" />
+        <span>Road</span>
+      </label>
+      <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
         <input id="f-saved" type="checkbox" {% if saved_only %}checked{% endif %} class="accent-amber-400" />
         <span>Saved</span>
       </label>
-      <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 cursor-pointer shrink-0">
+      <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
         <input id="f-show-sold" type="checkbox" {% if show_sold %}checked{% endif %} class="accent-rose-500" />
-        <span>Show Sold</span>
+        <span>Sold</span>
       </label>
-      <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium shrink-0">Apply</button>
-      <button type="button" id="f-clear" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg text-sm shrink-0">Clear</button>
+      <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-sm font-medium shrink-0">Apply</button>
+      <button type="button" id="f-clear" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded-lg text-sm shrink-0">Clear</button>
     </form>
   </header>
 
@@ -68,10 +76,9 @@
           const nw = L.CRS.EPSG3857.project(tileBounds.getNorthWest());
           const se = L.CRS.EPSG3857.project(tileBounds.getSouthEast());
           const bbox = `${nw.x},${se.y},${se.x},${nw.y}`;
-          const layersParam = layerSpec ? `&layers=${layerSpec}` : "";
           return (
             `${serviceUrl}/export?dpi=96&transparent=true&format=png32` +
-            `${layersParam}&bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&f=image`
+            `&layers=${layerSpec}&bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&f=image`
           );
         }
       });
@@ -94,14 +101,14 @@
 
     const publicLands = arcgisTileLayer(
       "https://dnrmaps.wi.gov/arcgis/rest/services/WM_Public_Access_Lands/WM_Public_Access_Lands_WTM_Ext/MapServer",
-      "",
+      "show:0,1,2",
       "WI DNR Public Access Lands",
-      0.5
+      0.55
     );
 
     const mflOpen = arcgisTileLayer(
       "https://dnrmaps.wi.gov/arcgis/rest/services/FR_MFL_FCL_Open_Lands/FR_MFL_FCL_Open_Lands_WTM_Ext/MapServer",
-      "",
+      "show:0,1",
       "WI DNR MFL/FCL Open Lands",
       0.55
     );
@@ -159,9 +166,21 @@
         p.assessed ? `Assessed $${Number(p.assessed).toLocaleString()}` : null
       ].filter(Boolean).join(" &middot; ");
 
-      const soldBadge = p.is_sold
-        ? `<span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">Sold${p.winning_bid ? " " + esc(p.winning_bid) : ""}</span>`
-        : "";
+      const badges = [];
+      if (p.is_sold) {
+        badges.push(`<span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">Sold${p.winning_bid ? " " + esc(p.winning_bid) : ""}</span>`);
+      }
+      if (p.borders_public_land) {
+        badges.push(`<span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">Public Land${p.public_land_name ? ": " + esc(p.public_land_name) : ""}</span>`);
+      }
+      if (p.borders_mfl) {
+        badges.push(`<span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-teal-950 text-teal-300 border border-teal-800">MFL Open</span>`);
+      }
+      if (p.has_road_frontage) {
+        badges.push(`<span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">Road${p.road_name ? ": " + esc(p.road_name) : ""}</span>`);
+      } else if (p.spatial_checked) {
+        badges.push(`<span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800">No Road</span>`);
+      }
 
       const btnClass = p.is_saved
         ? "bg-amber-500 text-slate-950 font-semibold"
@@ -170,7 +189,7 @@
       return `
         <div class="space-y-2 w-64">
           <div class="font-semibold text-slate-100">${esc(p.title)}</div>
-          ${soldBadge ? `<div>${soldBadge}</div>` : ""}
+          ${badges.length ? `<div class="flex flex-wrap gap-1">${badges.join("")}</div>` : ""}
           <div class="text-xs text-emerald-300">${meta}</div>
           <div class="flex items-center justify-between gap-2 pt-1 text-xs">
             <div class="flex items-center gap-3">
@@ -227,6 +246,8 @@
       const q = document.getElementById("f-q").value.trim();
       const minAcres = document.getElementById("f-min-acres").value.trim();
       const maxBid = document.getElementById("f-max-bid").value.trim();
+      const publicLand = document.getElementById("f-public").checked;
+      const roadOnly = document.getElementById("f-road").checked;
       const saved = document.getElementById("f-saved").checked;
       const showSold = document.getElementById("f-show-sold").checked;
 
@@ -234,6 +255,8 @@
       if (q) params.set("q", q);
       if (minAcres) params.set("min_acres", minAcres);
       if (maxBid) params.set("max_bid", maxBid);
+      if (publicLand) params.set("public_land", "1");
+      if (roadOnly) params.set("road_only", "1");
       if (saved) params.set("saved", "1");
       if (showSold) params.set("show_sold", "1");
 
@@ -274,6 +297,8 @@
       document.getElementById("f-q").value = "";
       document.getElementById("f-min-acres").value = "";
       document.getElementById("f-max-bid").value = "";
+      document.getElementById("f-public").checked = false;
+      document.getElementById("f-road").checked = false;
       document.getElementById("f-saved").checked = false;
       document.getElementById("f-show-sold").checked = false;
       loadParcels();
