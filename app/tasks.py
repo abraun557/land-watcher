@@ -10,7 +10,7 @@ from app.alerts import dispatch_alerts
 DATABASE_URL = os.getenv("DATABASE_URL")
 WI_PARCELS_QUERY_URL = (
     "https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/"
-    "Wisconsin_Statewide_Parcels/FeatureServer/0/query"
+    "Wisconsin_Statewide_Parcels_DB/FeatureServer/0/query"
 )
 
 UPSERT_LISTING_SQL = """
