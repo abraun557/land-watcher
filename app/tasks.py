@@ -6,6 +6,7 @@ from app.celery_app import celery_app
 import app.scrapers  # noqa: F401 - triggers plugin registration
 from app.scrapers.base import SCRAPER_REGISTRY
 from app.alerts import dispatch_alerts
+from app.spatial import tag_parcels_spatial
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 WI_PARCELS_QUERY_URL = (
@@ -29,7 +30,7 @@ ON CONFLICT (source_id, external_id) DO UPDATE SET
     min_bid = EXCLUDED.min_bid,
     closing_at = EXCLUDED.closing_at,
     url = EXCLUDED.url,
-    metadata = EXCLUDED.metadata,
+    metadata = COALESCE(listings.metadata, '{}'::jsonb) || EXCLUDED.metadata,
     raw_hash = EXCLUDED.raw_hash,
     updated_at = NOW()
 WHERE listings.raw_hash IS DISTINCT FROM EXCLUDED.raw_hash
@@ -199,7 +200,7 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                                     boundary = pt.geom,
                                     location = pt.p,
                                     acreage = COALESCE(acreage, %s),
-                                    metadata = metadata || %s::jsonb || jsonb_build_object(
+                                    metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb || jsonb_build_object(
                                         'lat', ROUND(ST_Y(pt.p)::numeric, 6),
                                         'lon', ROUND(ST_X(pt.p)::numeric, 6)
                                     )
@@ -211,4 +212,10 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                             geocoded += 1
                     conn.commit()
 
-    return {"checked": checked, "geocoded": geocoded}
+    spatial_stats = {"checked": 0, "public_land": 0, "mfl_open": 0, "road_frontage": 0}
+    try:
+        spatial_stats = tag_parcels_spatial(limit=max(geocoded, 50))
+    except Exception as exc:
+        print(f"[spatial] Auto-tag failed after geocode: {exc}")
+
+    return {"checked": checked, "geocoded": geocoded, "spatial": spatial_stats}
