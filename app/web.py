@@ -17,6 +17,13 @@ VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "").strip()
 app = FastAPI(title="Land Watcher")
 templates = Jinja2Templates(directory="app/templates")
 
+SOLD_EXPR = (
+    "(COALESCE(metadata->>'status', '') = 'sold' "
+    "OR NULLIF(metadata->>'winning_bid', '') IS NOT NULL "
+    "OR (closing_at IS NOT NULL AND closing_at < NOW()) "
+    "OR STRPOS(LOWER(title), '[sold') > 0)"
+)
+
 SW_JS = """
 self.addEventListener('push', event => {
   const data = event.data ? event.data.json() : {};
@@ -50,6 +57,16 @@ def _parse_float(value: str) -> float | None:
         return None
 
 
+def _fmt_winning_bid(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    try:
+        val = float(raw)
+        return f"${val:,.0f}" if val.is_integer() else f"${val:,.2f}"
+    except ValueError:
+        return f"${raw}"
+
+
 @app.get("/sw.js")
 def service_worker():
     return PlainTextResponse(SW_JS, media_type="application/javascript")
@@ -64,12 +81,14 @@ def dashboard(
     max_bid: str = "",
     min_acres: str = "",
     saved: str = "",
+    hide_sold: str = "",
     test: str = "",
 ):
     state = state.strip().upper()
     county = county.strip()
     q = q.strip()
     saved_only = saved.strip() == "1"
+    hide_sold_only = hide_sold.strip() == "1"
     max_bid_val = _parse_float(max_bid)
     min_acres_val = _parse_float(min_acres)
 
@@ -101,6 +120,8 @@ def dashboard(
                 if min_acres_val is not None:
                     sql += f" AND {acre_expr} >= %s"
                     params.append(min_acres_val)
+                if hide_sold_only:
+                    sql += f" AND NOT {SOLD_EXPR}"
                 sql += " GROUP BY state ORDER BY state ASC;"
                 cur.execute(sql, params)
                 states_summary = cur.fetchall()
@@ -117,6 +138,8 @@ def dashboard(
                 if min_acres_val is not None:
                     sql += f" AND {acre_expr} >= %s"
                     params.append(min_acres_val)
+                if hide_sold_only:
+                    sql += f" AND NOT {SOLD_EXPR}"
                 sql += " GROUP BY county ORDER BY county ASC;"
                 cur.execute(sql, params)
                 counties_summary = cur.fetchall()
@@ -129,7 +152,7 @@ def dashboard(
                     "metadata->>'bid_display', "
                     "metadata->>'catalog_url', "
                     "metadata->>'lat', metadata->>'lon', "
-                    "is_saved, notes "
+                    f"is_saved, notes, {SOLD_EXPR} AS is_sold, metadata->>'winning_bid' "
                     "FROM listings WHERE 1=1"
                 )
                 params = []
@@ -150,9 +173,12 @@ def dashboard(
                     params.append(min_acres_val)
                 if saved_only:
                     sql += " AND is_saved = TRUE"
-                sql += " ORDER BY is_saved DESC, closing_at ASC NULLS LAST, id DESC LIMIT 200;"
+                if hide_sold_only:
+                    sql += f" AND NOT {SOLD_EXPR}"
+                sql += " ORDER BY is_saved DESC, is_sold ASC, closing_at ASC NULLS LAST, id DESC LIMIT 200;"
                 cur.execute(sql, params)
-                listings = cur.fetchall()
+                for row in cur.fetchall():
+                    listings.append((*row[:15], _fmt_winning_bid(row[15])))
 
             cur.execute(
                 "SELECT id, name, state, county, max_bid, channel, target, trigger_type, min_acreage "
@@ -171,6 +197,7 @@ def dashboard(
             "max_bid": max_bid,
             "min_acres": min_acres,
             "saved_only": saved_only,
+            "hide_sold": hide_sold_only,
             "states_summary": states_summary,
             "counties_summary": counties_summary,
             "listings": listings,
@@ -190,6 +217,7 @@ def map_view(
     max_bid: str = "",
     min_acres: str = "",
     saved: str = "",
+    hide_sold: str = "",
 ):
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
@@ -208,6 +236,7 @@ def map_view(
             "max_bid": max_bid,
             "min_acres": min_acres,
             "saved_only": saved.strip() == "1",
+            "hide_sold": hide_sold.strip() == "1",
             "counties": counties,
         },
     )
@@ -220,10 +249,12 @@ def parcels_geojson(
     max_bid: str = "",
     min_acres: str = "",
     saved: str = "",
+    hide_sold: str = "",
 ):
     county = county.strip()
     q = q.strip()
     saved_only = saved.strip() == "1"
+    hide_sold_only = hide_sold.strip() == "1"
     max_bid_val = _parse_float(max_bid)
     min_acres_val = _parse_float(min_acres)
 
@@ -235,7 +266,7 @@ def parcels_geojson(
         "COALESCE(metadata->>'acres_display', CASE WHEN acreage IS NOT NULL THEN ROUND(acreage, 2)::text || ' ac' END), "
         "metadata->>'bid_display', metadata->>'assessed_value', "
         "ST_X(location::geometry), ST_Y(location::geometry), "
-        "ST_AsGeoJSON(boundary), is_saved, notes "
+        f"ST_AsGeoJSON(boundary), is_saved, notes, {SOLD_EXPR} AS is_sold, metadata->>'winning_bid' "
         "FROM listings WHERE location IS NOT NULL"
     )
     params: list = []
@@ -253,6 +284,8 @@ def parcels_geojson(
         params.append(min_acres_val)
     if saved_only:
         sql += " AND is_saved = TRUE"
+    if hide_sold_only:
+        sql += f" AND NOT {SOLD_EXPR}"
     sql += " ORDER BY id DESC LIMIT 3000;"
 
     with psycopg.connect(DATABASE_URL) as conn:
@@ -261,7 +294,7 @@ def parcels_geojson(
             rows = cur.fetchall()
 
     features = []
-    for lid, cty, title, url, acres, bid, assessed, lon, lat, boundary_json, is_saved, notes in rows:
+    for lid, cty, title, url, acres, bid, assessed, lon, lat, boundary_json, is_saved, notes, is_sold, winning_bid in rows:
         if lon is None or lat is None:
             continue
         geom = json.loads(boundary_json) if boundary_json else {
@@ -284,6 +317,8 @@ def parcels_geojson(
                     "lon": float(lon),
                     "is_saved": bool(is_saved),
                     "notes": notes or "",
+                    "is_sold": bool(is_sold),
+                    "winning_bid": _fmt_winning_bid(winning_bid),
                 },
             }
         )

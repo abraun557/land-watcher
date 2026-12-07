@@ -31,12 +31,16 @@
         <option value="{{ cty }}" {% if cty == selected_county %}selected{% endif %}>{{ cty }}</option>
         {% endfor %}
       </select>
-      <input id="f-q" type="text" name="q" value="{{ query }}" placeholder="Search..." class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-36" />
+      <input id="f-q" type="text" name="q" value="{{ query }}" placeholder="Search..." class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-32" />
       <input id="f-min-acres" type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-24" />
       <input id="f-max-bid" type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-28" />
       <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 cursor-pointer shrink-0">
         <input id="f-saved" type="checkbox" {% if saved_only %}checked{% endif %} class="accent-amber-400" />
         <span>Saved</span>
+      </label>
+      <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 cursor-pointer shrink-0">
+        <input id="f-hide-sold" type="checkbox" {% if hide_sold %}checked{% endif %} class="accent-emerald-500" />
+        <span>Hide Sold</span>
       </label>
       <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium shrink-0">Apply</button>
       <button type="button" id="f-clear" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg text-sm shrink-0">Clear</button>
@@ -86,13 +90,20 @@
     );
 
     const styleNormal = { color: "#10b981", weight: 2, fillColor: "#10b981", fillOpacity: 0.22 };
+    const styleSold = { color: "#f43f5e", weight: 1.5, fillColor: "#f43f5e", fillOpacity: 0.14 };
     const styleSaved = { color: "#f59e0b", weight: 2.5, fillColor: "#f59e0b", fillOpacity: 0.32 };
     const styleHover = { color: "#34d399", weight: 3, fillColor: "#34d399", fillOpacity: 0.45 };
+
+    function polyStyle(p) {
+      if (p.is_saved) return styleSaved;
+      if (p.is_sold) return styleSold;
+      return styleNormal;
+    }
 
     const parcelIndex = new Map();
     const clusters = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45 });
     const boundaries = L.geoJSON(null, {
-      style: (feat) => (feat.properties.is_saved ? styleSaved : styleNormal),
+      style: (feat) => polyStyle(feat.properties),
       onEachFeature: (feat, layer) => {
         const id = feat.properties.id;
         const entry = parcelIndex.get(id) || {};
@@ -102,7 +113,7 @@
 
         layer.bindPopup(() => buildPopup(parcelIndex.get(id).props));
         layer.on("mouseover", () => layer.setStyle(styleHover));
-        layer.on("mouseout", () => layer.setStyle(parcelIndex.get(id).props.is_saved ? styleSaved : styleNormal));
+        layer.on("mouseout", () => layer.setStyle(polyStyle(parcelIndex.get(id).props)));
       }
     });
 
@@ -129,6 +140,10 @@
         p.assessed ? `Assessed $${Number(p.assessed).toLocaleString()}` : null
       ].filter(Boolean).join(" &middot; ");
 
+      const soldBadge = p.is_sold
+        ? `<span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">Sold${p.winning_bid ? " " + esc(p.winning_bid) : ""}</span>`
+        : "";
+
       const btnClass = p.is_saved
         ? "bg-amber-500 text-slate-950 font-semibold"
         : "bg-slate-800 text-slate-200 hover:bg-slate-700";
@@ -136,6 +151,7 @@
       return `
         <div class="space-y-2 w-64">
           <div class="font-semibold text-slate-100">${esc(p.title)}</div>
+          ${soldBadge ? `<div>${soldBadge}</div>` : ""}
           <div class="text-xs text-emerald-300">${meta}</div>
           <div class="flex items-center justify-between gap-2 pt-1 text-xs">
             <div class="flex items-center gap-3">
@@ -165,7 +181,7 @@
       });
       if (!res.ok) return;
       entry.props.is_saved = nextSaved;
-      if (entry.poly) entry.poly.setStyle(nextSaved ? styleSaved : styleNormal);
+      if (entry.poly) entry.poly.setStyle(polyStyle(entry.props));
       map.closePopup();
     }
 
@@ -193,12 +209,14 @@
       const minAcres = document.getElementById("f-min-acres").value.trim();
       const maxBid = document.getElementById("f-max-bid").value.trim();
       const saved = document.getElementById("f-saved").checked;
+      const hideSold = document.getElementById("f-hide-sold").checked;
 
       if (county) params.set("county", county);
       if (q) params.set("q", q);
       if (minAcres) params.set("min_acres", minAcres);
       if (maxBid) params.set("max_bid", maxBid);
       if (saved) params.set("saved", "1");
+      if (hideSold) params.set("hide_sold", "1");
 
       const countEl = document.getElementById("parcel-count");
       countEl.textContent = "Loading...";
@@ -238,6 +256,7 @@
       document.getElementById("f-min-acres").value = "";
       document.getElementById("f-max-bid").value = "";
       document.getElementById("f-saved").checked = false;
+      document.getElementById("f-hide-sold").checked = false;
       loadParcels();
     });
 

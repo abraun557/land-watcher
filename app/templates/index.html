@@ -27,7 +27,7 @@
           Export KML
         </a>
         {% endif %}
-        <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-4 py-2 rounded-lg">
+        <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only or hide_sold %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% if hide_sold %}&hide_sold=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-4 py-2 rounded-lg">
           Map View
         </a>
         <form method="post" action="/geocode">
@@ -43,7 +43,7 @@
       </div>
     </div>
 
-    {% set filter_qs = (('&max_bid=' ~ max_bid) if max_bid else '') ~ (('&min_acres=' ~ min_acres) if min_acres else '') %}
+    {% set filter_qs = (('&max_bid=' ~ max_bid) if max_bid else '') ~ (('&min_acres=' ~ min_acres) if min_acres else '') ~ ('&hide_sold=1' if hide_sold else '') %}
     <div class="flex flex-wrap items-center justify-between gap-4">
       <nav class="flex items-center gap-2 text-sm text-slate-400">
         <a href="/{% if filter_qs %}?{{ filter_qs[1:] }}{% endif %}" class="hover:text-slate-100 {% if view_mode == 'states' %}text-slate-100 font-semibold{% endif %}">States</a>
@@ -61,15 +61,19 @@
         {% endif %}
       </nav>
 
-      <form method="get" action="/" class="flex flex-wrap gap-2">
+      <form method="get" action="/" class="flex flex-wrap items-center gap-2">
         {% if selected_state %}<input type="hidden" name="state" value="{{ selected_state }}" />{% endif %}
         {% if selected_county %}<input type="hidden" name="county" value="{{ selected_county }}" />{% endif %}
         {% if saved_only %}<input type="hidden" name="saved" value="1" />{% endif %}
-        <input type="text" name="q" value="{{ query }}" placeholder="Search parcels..." class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-52" />
+        <input type="text" name="q" value="{{ query }}" placeholder="Search parcels..." class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-48" />
         <input type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-28" />
         <input type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-32" />
+        <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 cursor-pointer">
+          <input type="checkbox" name="hide_sold" value="1" {% if hide_sold %}checked{% endif %} class="accent-emerald-500" />
+          <span>Hide Sold</span>
+        </label>
         <button type="submit" class="bg-slate-800 hover:bg-slate-700 px-4 py-2 rounded-lg text-sm font-medium">Filter</button>
-        {% if query or max_bid or min_acres or saved_only %}
+        {% if query or max_bid or min_acres or saved_only or hide_sold %}
         <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county }}{% endif %}{% endif %}" class="bg-slate-900 border border-slate-700 hover:bg-slate-800 px-3 py-2 rounded-lg text-sm text-slate-300">Clear</a>
         {% endif %}
       </form>
@@ -128,8 +132,8 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800">
-          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes in listings %}
-          <tr class="hover:bg-slate-800/40">
+          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid in listings %}
+          <tr class="hover:bg-slate-800/40 {{ 'opacity-60' if is_sold else '' }}">
             <td class="px-3 py-3 text-center">
               <button type="button" onclick="toggleRowSave(this, {{ id }})" data-saved="{{ '1' if is_saved else '0' }}" class="text-base {{ 'text-amber-400' if is_saved else 'text-slate-600 hover:text-amber-300' }}">
                 {{ '★' if is_saved else '☆' }}
@@ -140,6 +144,11 @@
             {% endif %}
             <td class="px-4 py-3">
               <a href="{{ catalog_url or url }}" target="_blank" class="hover:underline text-slate-100">{{ title }}</a>
+              {% if is_sold %}
+              <span class="ml-2 inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">
+                Sold{% if winning_bid %} {{ winning_bid }}{% endif %}
+              </span>
+              {% endif %}
               {% if notes %}
               <div class="text-xs text-amber-300/90 mt-0.5">{{ notes }}</div>
               {% endif %}
