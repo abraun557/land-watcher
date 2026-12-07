@@ -1,4 +1,125 @@
-﻿def _geocode_plss_parcels(conn, client: httpx.Client, limit: int) -> tuple[int, int]:
+import json
+import os
+import httpx
+import psycopg
+from app.celery_app import celery_app
+import app.scrapers  # noqa: F401 - triggers plugin registration
+from app.scrapers.base import SCRAPER_REGISTRY
+from app.alerts import dispatch_alerts
+from app.spatial import tag_parcels_spatial
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+WI_PARCELS_QUERY_URL = (
+    "https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/"
+    "Wisconsin_Statewide_Parcels_DB/FeatureServer/0/query"
+)
+WI_PLSS_QQ_QUERY_URL = (
+    "https://dnrmaps.wi.gov/arcgis/rest/services/DW_Map_Dynamic/"
+    "EN_PLSS_Boundaries_WTM_Ext/MapServer/2/query"
+)
+Q_NUM_MAP = {"NE": "1", "NW": "2", "SW": "3", "SE": "4"}
+
+UPSERT_LISTING_SQL = """
+INSERT INTO listings (
+    source_id, external_id, state, county, title,
+    parcel_id, acreage, min_bid, closing_at, url, metadata, raw_hash
+)
+VALUES (
+    %(source_id)s, %(external_id)s, %(state)s, %(county)s, %(title)s,
+    %(parcel_id)s, %(acreage)s, %(min_bid)s, %(closing_at)s, %(url)s, %(metadata)s::jsonb, %(raw_hash)s
+)
+ON CONFLICT (source_id, external_id) DO UPDATE SET
+    title = EXCLUDED.title,
+    parcel_id = COALESCE(EXCLUDED.parcel_id, listings.parcel_id),
+    acreage = COALESCE(EXCLUDED.acreage, listings.acreage),
+    min_bid = EXCLUDED.min_bid,
+    closing_at = EXCLUDED.closing_at,
+    url = EXCLUDED.url,
+    metadata = COALESCE(listings.metadata, '{}'::jsonb) || EXCLUDED.metadata,
+    raw_hash = EXCLUDED.raw_hash,
+    updated_at = NOW()
+WHERE listings.raw_hash IS DISTINCT FROM EXCLUDED.raw_hash
+RETURNING (xmax = 0) AS inserted;
+"""
+
+
+@celery_app.task(bind=True, max_retries=3, default_retry_delay=60)
+def scrape_source(self, slug: str):
+    scraper_cls = SCRAPER_REGISTRY.get(slug)
+    if not scraper_cls:
+        raise ValueError(f"Unknown scraper slug: {slug}")
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, base_url FROM sources WHERE slug = %s AND is_active = TRUE;",
+                (slug,),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise ValueError(f"Active source not found in DB: {slug}")
+            source_id, base_url = row
+
+        try:
+            listings = scraper_cls(base_url).run()
+            new_count = 0
+            updated_count = 0
+
+            with conn.cursor() as cur:
+                for item in listings:
+                    cur.execute(
+                        UPSERT_LISTING_SQL,
+                        {
+                            "source_id": source_id,
+                            "external_id": item.external_id,
+                            "state": item.state,
+                            "county": item.county,
+                            "title": item.title,
+                            "parcel_id": item.parcel_id,
+                            "acreage": item.acreage,
+                            "min_bid": item.min_bid,
+                            "closing_at": item.closing_at,
+                            "url": str(item.url),
+                            "metadata": json.dumps(item.metadata),
+                            "raw_hash": item.content_hash(),
+                        },
+                    )
+                    res = cur.fetchone()
+                    if res:
+                        if res[0]:
+                            new_count += 1
+                        else:
+                            updated_count += 1
+
+                cur.execute(
+                    "UPDATE sources SET last_run_at = NOW(), last_status = 'ok' WHERE id = %s;",
+                    (source_id,),
+                )
+            conn.commit()
+
+            alerts_sent = dispatch_alerts()
+            if new_count > 0 or updated_count > 0:
+                geocode_wi_parcels.delay(limit=500)
+
+            return {
+                "slug": slug,
+                "found": len(listings),
+                "new": new_count,
+                "updated": updated_count,
+                "alerts_sent": alerts_sent,
+            }
+
+        except Exception as exc:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE sources SET last_run_at = NOW(), last_status = 'error' WHERE id = %s;",
+                    (source_id,),
+                )
+            conn.commit()
+            raise self.retry(exc=exc)
+
+
+def _geocode_plss_parcels(conn, client: httpx.Client, limit: int) -> tuple[int, int]:
     checked = 0
     geocoded = 0
 
