@@ -89,14 +89,21 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
             l.id, l.county, l.title,
             COALESCE(l.metadata->>'catalog_url', l.url),
             l.metadata->>'bid_display',
-            l.metadata->>'acres_display',
+            COALESCE(
+                l.metadata->>'acres_display',
+                CASE WHEN l.acreage IS NOT NULL THEN ROUND(l.acreage, 2)::text || ' ac' END
+            ),
             l.closing_at
         FROM alert_rules r
         JOIN listings l
           ON (r.county IS NULL OR LOWER(r.county) = LOWER(l.county))
          AND (
                r.max_bid IS NULL
-               OR COALESCE(l.min_bid, (l.metadata->>'min_bid')::numeric) <= r.max_bid
+               OR COALESCE(l.min_bid, NULLIF(l.metadata->>'min_bid', '')::numeric) <= r.max_bid
+             )
+         AND (
+               r.min_acreage IS NULL
+               OR COALESCE(l.acreage, NULLIF(l.metadata->>'acres', '')::numeric) >= r.min_acreage
              )
         LEFT JOIN alert_deliveries d
           ON d.rule_id = r.id

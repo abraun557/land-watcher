@@ -1,5 +1,6 @@
 ﻿import json
 import os
+import httpx
 import psycopg
 from app.celery_app import celery_app
 import app.scrapers  # noqa: F401 - triggers plugin registration
@@ -7,6 +8,10 @@ from app.scrapers.base import SCRAPER_REGISTRY
 from app.alerts import dispatch_alerts
 
 DATABASE_URL = os.getenv("DATABASE_URL")
+WI_PARCELS_QUERY_URL = (
+    "https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/"
+    "Wisconsin_Statewide_Parcels/FeatureServer/0/query"
+)
 
 UPSERT_LISTING_SQL = """
 INSERT INTO listings (
@@ -19,6 +24,8 @@ VALUES (
 )
 ON CONFLICT (source_id, external_id) DO UPDATE SET
     title = EXCLUDED.title,
+    parcel_id = COALESCE(EXCLUDED.parcel_id, listings.parcel_id),
+    acreage = COALESCE(EXCLUDED.acreage, listings.acreage),
     min_bid = EXCLUDED.min_bid,
     closing_at = EXCLUDED.closing_at,
     url = EXCLUDED.url,
@@ -85,6 +92,9 @@ def scrape_source(self, slug: str):
             conn.commit()
 
             alerts_sent = dispatch_alerts()
+            if new_count > 0 or updated_count > 0:
+                geocode_wi_parcels.delay(limit=200)
+
             return {
                 "slug": slug,
                 "found": len(listings),
@@ -101,3 +111,97 @@ def scrape_source(self, slug: str):
                 )
             conn.commit()
             raise self.retry(exc=exc)
+
+
+@celery_app.task
+def geocode_wi_parcels(limit: int = 500) -> dict:
+    """Batch-geocode WI listings with a parcel_id into PostGIS using SCO Statewide Parcels."""
+    geocoded = 0
+    checked = 0
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, county, COALESCE(parcel_id, metadata->>'tax_id') AS pin
+                FROM listings
+                WHERE state = 'WI'
+                  AND location IS NULL
+                  AND COALESCE(parcel_id, metadata->>'tax_id') IS NOT NULL
+                ORDER BY id DESC
+                LIMIT %s;
+                """,
+                (limit,),
+            )
+            rows = cur.fetchall()
+
+        by_county: dict[str, list[tuple[int, str]]] = {}
+        for lid, county, pin in rows:
+            clean_pin = pin.strip()
+            if clean_pin:
+                by_county.setdefault(county.strip().upper(), []).append((lid, clean_pin))
+
+        with httpx.Client(timeout=25.0) as client:
+            for county_upper, items in by_county.items():
+                for i in range(0, len(items), 40):
+                    batch = items[i : i + 40]
+                    checked += len(batch)
+                    pin_map = {pin: lid for lid, pin in batch}
+                    in_clause = ",".join(f"'{p.replace(chr(39), '')}'" for p in pin_map)
+                    where = (
+                        f"UPPER(CONAME) = '{county_upper}' "
+                        f"AND (PARCELID IN ({in_clause}) OR TAXPARCELID IN ({in_clause}))"
+                    )
+
+                    resp = client.get(
+                        WI_PARCELS_QUERY_URL,
+                        params={
+                            "where": where,
+                            "outFields": "PARCELID,TAXPARCELID,PROPCLASS,CNTASSDVALUE,GISACRES",
+                            "returnGeometry": "false",
+                            "returnCentroid": "true",
+                            "outSR": "4326",
+                            "f": "json",
+                        },
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+
+                    with conn.cursor() as cur:
+                        for feat in data.get("features", []):
+                            attrs = feat.get("attributes") or {}
+                            centroid = feat.get("centroid") or {}
+                            lon, lat = centroid.get("x"), centroid.get("y")
+                            if lon is None or lat is None:
+                                continue
+
+                            matched_pin = (
+                                attrs.get("PARCELID")
+                                if attrs.get("PARCELID") in pin_map
+                                else attrs.get("TAXPARCELID")
+                            )
+                            lid = pin_map.get(matched_pin)
+                            if not lid:
+                                continue
+
+                            extra_meta = {
+                                "lat": round(float(lat), 6),
+                                "lon": round(float(lon), 6),
+                                "assessed_value": attrs.get("CNTASSDVALUE"),
+                                "prop_class": attrs.get("PROPCLASS"),
+                            }
+                            cur.execute(
+                                """
+                                UPDATE listings
+                                SET
+                                    location = ST_SetSRID(ST_MakePoint(%s, %s), 4326),
+                                    acreage = COALESCE(acreage, %s),
+                                    metadata = metadata || %s::jsonb
+                                WHERE id = %s;
+                                """,
+                                (lon, lat, attrs.get("GISACRES"), json.dumps(extra_meta), lid),
+                            )
+                            geocoded += 1
+                    conn.commit()
+
+    return {"checked": checked, "geocoded": geocoded}

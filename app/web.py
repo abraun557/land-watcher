@@ -4,7 +4,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from app.alerts import send_test_alert
-from app.tasks import scrape_source
+from app.tasks import geocode_wi_parcels, scrape_source
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "").strip()
@@ -52,14 +52,17 @@ def dashboard(
     county: str = "",
     q: str = "",
     max_bid: str = "",
+    min_acres: str = "",
     test: str = "",
 ):
     state = state.strip().upper()
     county = county.strip()
     q = q.strip()
     max_bid_val = _parse_float(max_bid)
+    min_acres_val = _parse_float(min_acres)
 
-    bid_expr = "COALESCE(min_bid, (metadata->>'min_bid')::numeric)"
+    bid_expr = "COALESCE(min_bid, NULLIF(metadata->>'min_bid', '')::numeric)"
+    acre_expr = "COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric)"
 
     if q or (state and county):
         view_mode = "parcels"
@@ -83,6 +86,9 @@ def dashboard(
                 if max_bid_val is not None:
                     sql += f" AND {bid_expr} <= %s"
                     params.append(max_bid_val)
+                if min_acres_val is not None:
+                    sql += f" AND {acre_expr} >= %s"
+                    params.append(min_acres_val)
                 sql += " GROUP BY state ORDER BY state ASC;"
                 cur.execute(sql, params)
                 states_summary = cur.fetchall()
@@ -96,6 +102,9 @@ def dashboard(
                 if max_bid_val is not None:
                     sql += f" AND {bid_expr} <= %s"
                     params.append(max_bid_val)
+                if min_acres_val is not None:
+                    sql += f" AND {acre_expr} >= %s"
+                    params.append(min_acres_val)
                 sql += " GROUP BY county ORDER BY county ASC;"
                 cur.execute(sql, params)
                 counties_summary = cur.fetchall()
@@ -104,8 +113,10 @@ def dashboard(
                 sql = (
                     "SELECT id, state, county, title, url, "
                     "metadata->>'starts_at', closing_at, "
-                    "metadata->>'acres_display', metadata->>'bid_display', "
-                    "metadata->>'catalog_url' "
+                    "COALESCE(metadata->>'acres_display', CASE WHEN acreage IS NOT NULL THEN ROUND(acreage, 2)::text || ' ac' END), "
+                    "metadata->>'bid_display', "
+                    "metadata->>'catalog_url', "
+                    "metadata->>'lat', metadata->>'lon' "
                     "FROM listings WHERE 1=1"
                 )
                 params = []
@@ -121,12 +132,15 @@ def dashboard(
                 if max_bid_val is not None:
                     sql += f" AND {bid_expr} <= %s"
                     params.append(max_bid_val)
+                if min_acres_val is not None:
+                    sql += f" AND {acre_expr} >= %s"
+                    params.append(min_acres_val)
                 sql += " ORDER BY closing_at ASC NULLS LAST, id DESC LIMIT 200;"
                 cur.execute(sql, params)
                 listings = cur.fetchall()
 
             cur.execute(
-                "SELECT id, name, state, county, max_bid, channel, target, trigger_type "
+                "SELECT id, name, state, county, max_bid, channel, target, trigger_type, min_acreage "
                 "FROM alert_rules WHERE is_active = TRUE ORDER BY id DESC;"
             )
             rules = cur.fetchall()
@@ -140,6 +154,7 @@ def dashboard(
             "selected_county": county,
             "query": q,
             "max_bid": max_bid,
+            "min_acres": min_acres,
             "states_summary": states_summary,
             "counties_summary": counties_summary,
             "listings": listings,
@@ -161,22 +176,38 @@ def trigger_scrape():
     return RedirectResponse(url="/", status_code=303)
 
 
+@app.post("/geocode")
+def trigger_geocode():
+    geocode_wi_parcels.delay(limit=1000)
+    return RedirectResponse(url="/", status_code=303)
+
+
 @app.post("/alerts")
 def create_alert(
     name: str = Form(...),
     county: str = Form(""),
     max_bid: str = Form(""),
+    min_acreage: str = Form(""),
     trigger_type: str = Form("both"),
     channel: str = Form("email"),
     target: str = Form(...),
 ):
     max_bid_val = _parse_float(max_bid)
+    min_acreage_val = _parse_float(min_acreage)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO alert_rules (name, state, county, max_bid, trigger_type, channel, target) "
-                "VALUES (%s, 'WI', %s, %s, %s, %s, %s);",
-                (name.strip(), county.strip() or None, max_bid_val, trigger_type, channel, target.strip()),
+                "INSERT INTO alert_rules (name, state, county, max_bid, min_acreage, trigger_type, channel, target) "
+                "VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s);",
+                (
+                    name.strip(),
+                    county.strip() or None,
+                    max_bid_val,
+                    min_acreage_val,
+                    trigger_type,
+                    channel,
+                    target.strip(),
+                ),
             )
         conn.commit()
     return RedirectResponse(url="/", status_code=303)
