@@ -317,6 +317,7 @@ def api_listings(
     hide_redemption: str = "",
     public_land: str = "",
     road_only: str = "",
+    status: str = "",
     limit: int = 100,
 ):
     state = state.strip().upper()
@@ -327,6 +328,7 @@ def api_listings(
     hide_redemption_only = hide_redemption.strip() == "1"
     public_land_only = public_land.strip() == "1"
     road_frontage_only = road_only.strip() == "1"
+    status_filter = status.strip().lower()
     max_bid_val = _parse_float(max_bid)
     min_acres_val = _parse_float(min_acres)
     max_acres_val = _parse_float(max_acres)
@@ -380,10 +382,19 @@ def api_listings(
         sql += f" AND {PUBLIC_OR_MFL_EXPR}"
     if road_frontage_only:
         sql += f" AND {ROAD_FRONTAGE_EXPR}"
-    if not show_sold_only:
-        sql += f" AND NOT {SOLD_EXPR}"
-    if hide_redemption_only:
-        sql += f" AND NOT {REDEMPTION_EXPR}"
+    if status_filter == "sold":
+        sql += f" AND {SOLD_EXPR}"
+    elif status_filter == "redemption":
+        sql += f" AND {REDEMPTION_EXPR}"
+        if not show_sold_only:
+            sql += f" AND NOT {SOLD_EXPR}"
+    elif status_filter == "active":
+        sql += f" AND NOT {SOLD_EXPR} AND NOT {REDEMPTION_EXPR}"
+    else:
+        if not show_sold_only:
+            sql += f" AND NOT {SOLD_EXPR}"
+        if hide_redemption_only:
+            sql += f" AND NOT {REDEMPTION_EXPR}"
     sql += " ORDER BY is_saved DESC, is_sold ASC, is_redemption ASC, closing_at ASC NULLS LAST, id DESC LIMIT %s;"
     params.append(safe_limit)
 
