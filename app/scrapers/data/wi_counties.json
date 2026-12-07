@@ -1,8 +1,8 @@
 [
   { "county": "Adams", "url": "https://www.co.adams.wi.us/departments/county-treasurer/tax-deeded-property" },
-  { "county": "Ashland", "url": "https://ashlandcountywi.gov/" },
+  { "county": "Ashland", "url": "https://ashlandcountywi.gov/treasurer" },
   { "county": "Barron", "url": "https://www.barroncountywi.gov/" },
-  { "county": "Bayfield", "url": "https://www.bayfieldcounty.wi.gov/376/Tax-Deed-Land-Sales" },
+  { "county": "Bayfield", "url": "https://www.bayfieldcounty.wi.gov/486/Land-Sales" },
   { "county": "Brown", "url": "https://www.browncountywi.gov/departments/treasurer/general-information/tax-deed-sales/" },
   { "county": "Buffalo", "url": "https://www.buffalocountywi.gov/departments/county-treasurer-real-property-lister/" },
   { "county": "Burnett", "url": "https://www.burnettcountywi.gov/804/Tax-Deed-Land-For-Sale" },
