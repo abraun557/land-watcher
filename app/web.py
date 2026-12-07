@@ -25,6 +25,11 @@ SOLD_EXPR = (
     "OR STRPOS(LOWER(title), '[sold') > 0)"
 )
 
+REDEMPTION_EXPR = (
+    "(COALESCE(metadata->>'status', '') = 'redemption' "
+    "OR STRPOS(LOWER(title), '[redemption') > 0)"
+)
+
 PUBLIC_OR_MFL_EXPR = (
     "(COALESCE((metadata->>'borders_public_land')::boolean, FALSE) "
     "OR COALESCE((metadata->>'borders_mfl')::boolean, FALSE))"
@@ -95,6 +100,7 @@ def dashboard(
     min_acres: str = "",
     saved: str = "",
     show_sold: str = "",
+    hide_redemption: str = "",
     public_land: str = "",
     road_only: str = "",
     test: str = "",
@@ -105,6 +111,7 @@ def dashboard(
     q = q.strip()
     saved_only = saved.strip() == "1"
     show_sold_only = show_sold.strip() == "1"
+    hide_redemption_only = hide_redemption.strip() == "1"
     public_land_only = public_land.strip() == "1"
     road_frontage_only = road_only.strip() == "1"
     max_bid_val = _parse_float(max_bid)
@@ -142,6 +149,8 @@ def dashboard(
                     params.append(min_acres_val)
                 if not show_sold_only:
                     sql += f" AND NOT {SOLD_EXPR}"
+                if hide_redemption_only:
+                    sql += f" AND NOT {REDEMPTION_EXPR}"
                 sql += " GROUP BY state ORDER BY state ASC;"
                 cur.execute(sql, params)
                 states_summary = cur.fetchall()
@@ -160,6 +169,8 @@ def dashboard(
                     params.append(min_acres_val)
                 if not show_sold_only:
                     sql += f" AND NOT {SOLD_EXPR}"
+                if hide_redemption_only:
+                    sql += f" AND NOT {REDEMPTION_EXPR}"
                 sql += " GROUP BY county ORDER BY county ASC;"
                 cur.execute(sql, params)
                 counties_summary = cur.fetchall()
@@ -178,7 +189,9 @@ def dashboard(
                     "COALESCE((metadata->>'borders_mfl')::boolean, FALSE), "
                     "COALESCE((metadata->>'has_road_frontage')::boolean, FALSE), "
                     "COALESCE(metadata->>'road_name', ''), "
-                    "COALESCE(metadata->>'spatial_checked_at', '') != '' "
+                    "COALESCE(metadata->>'spatial_checked_at', '') != '', "
+                    f"{REDEMPTION_EXPR} AS is_redemption, "
+                    "COALESCE(metadata->>'redemption_deadline', '') "
                     "FROM listings WHERE 1=1"
                 )
                 params = []
@@ -205,7 +218,9 @@ def dashboard(
                     sql += f" AND {ROAD_FRONTAGE_EXPR}"
                 if not show_sold_only:
                     sql += f" AND NOT {SOLD_EXPR}"
-                sql += " ORDER BY is_saved DESC, is_sold ASC, closing_at ASC NULLS LAST, id DESC LIMIT 200;"
+                if hide_redemption_only:
+                    sql += f" AND NOT {REDEMPTION_EXPR}"
+                sql += " ORDER BY is_saved DESC, is_sold ASC, is_redemption ASC, closing_at ASC NULLS LAST, id DESC LIMIT 200;"
                 cur.execute(sql, params)
                 for row in cur.fetchall():
                     listings.append((*row[:15], _fmt_winning_bid(row[15]), *row[16:]))
@@ -235,6 +250,7 @@ def dashboard(
             "min_acres": min_acres,
             "saved_only": saved_only,
             "show_sold": show_sold_only,
+            "hide_redemption": hide_redemption_only,
             "public_land": public_land_only,
             "road_only": road_frontage_only,
             "states_summary": states_summary,
@@ -258,6 +274,7 @@ def map_view(
     min_acres: str = "",
     saved: str = "",
     show_sold: str = "",
+    hide_redemption: str = "",
     public_land: str = "",
     road_only: str = "",
 ):
@@ -279,6 +296,7 @@ def map_view(
             "min_acres": min_acres,
             "saved_only": saved.strip() == "1",
             "show_sold": show_sold.strip() == "1",
+            "hide_redemption": hide_redemption.strip() == "1",
             "public_land": public_land.strip() == "1",
             "road_only": road_only.strip() == "1",
             "counties": counties,
@@ -294,6 +312,7 @@ def parcels_geojson(
     min_acres: str = "",
     saved: str = "",
     show_sold: str = "",
+    hide_redemption: str = "",
     public_land: str = "",
     road_only: str = "",
 ):
@@ -301,6 +320,7 @@ def parcels_geojson(
     q = q.strip()
     saved_only = saved.strip() == "1"
     show_sold_only = show_sold.strip() == "1"
+    hide_redemption_only = hide_redemption.strip() == "1"
     public_land_only = public_land.strip() == "1"
     road_frontage_only = road_only.strip() == "1"
     max_bid_val = _parse_float(max_bid)
@@ -320,7 +340,9 @@ def parcels_geojson(
         "COALESCE((metadata->>'borders_mfl')::boolean, FALSE), "
         "COALESCE((metadata->>'has_road_frontage')::boolean, FALSE), "
         "COALESCE(metadata->>'road_name', ''), "
-        "COALESCE(metadata->>'spatial_checked_at', '') != '' "
+        "COALESCE(metadata->>'spatial_checked_at', '') != '', "
+        f"{REDEMPTION_EXPR} AS is_redemption, "
+        "COALESCE(metadata->>'redemption_deadline', '') "
         "FROM listings WHERE location IS NOT NULL"
     )
     params: list = []
@@ -344,6 +366,8 @@ def parcels_geojson(
         sql += f" AND {ROAD_FRONTAGE_EXPR}"
     if not show_sold_only:
         sql += f" AND NOT {SOLD_EXPR}"
+    if hide_redemption_only:
+        sql += f" AND NOT {REDEMPTION_EXPR}"
     sql += " ORDER BY id DESC LIMIT 3000;"
 
     with psycopg.connect(DATABASE_URL) as conn:
@@ -355,7 +379,8 @@ def parcels_geojson(
     for (
         lid, cty, title, url, acres, bid, assessed, lon, lat, boundary_json,
         is_saved, notes, is_sold, winning_bid,
-        borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked
+        borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked,
+        is_redemption, redemption_deadline
     ) in rows:
         if lon is None or lat is None:
             continue
@@ -387,6 +412,8 @@ def parcels_geojson(
                     "has_road_frontage": bool(has_road),
                     "road_name": road_name,
                     "spatial_checked": bool(spatial_checked),
+                    "is_redemption": bool(is_redemption),
+                    "redemption_deadline": redemption_deadline,
                 },
             }
         )

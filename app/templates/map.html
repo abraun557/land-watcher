@@ -20,7 +20,7 @@
   <header class="h-16 px-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-950">
     <div class="flex items-center gap-3 shrink-0">
       <a href="/" class="text-lg font-bold tracking-tight hover:text-emerald-400">Land Watcher</a>
-      <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county|urlencode }}{% endif %}{% endif %}" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg font-medium">List View</a>
+      <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county|urlencode }}{% endif %}{% if hide_redemption %}&hide_redemption=1{% endif %}{% endif %}" class="text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg font-medium">List View</a>
       <span id="parcel-count" class="text-xs bg-emerald-950 text-emerald-300 border border-emerald-800 px-2.5 py-1 rounded-full font-medium">Loading...</span>
     </div>
 
@@ -45,6 +45,10 @@
       <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
         <input id="f-saved" type="checkbox" {% if saved_only %}checked{% endif %} class="accent-amber-400" />
         <span>Saved</span>
+      </label>
+      <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
+        <input id="f-hide-redemption" type="checkbox" {% if hide_redemption %}checked{% endif %} class="accent-purple-400" />
+        <span>Hide Redemption</span>
       </label>
       <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
         <input id="f-show-sold" type="checkbox" {% if show_sold %}checked{% endif %} class="accent-rose-500" />
@@ -115,12 +119,14 @@
 
     const styleNormal = { color: "#10b981", weight: 2, fillColor: "#10b981", fillOpacity: 0.22 };
     const styleSold = { color: "#f43f5e", weight: 1.5, fillColor: "#f43f5e", fillOpacity: 0.14 };
+    const styleRedemption = { color: "#a855f7", weight: 2, fillColor: "#a855f7", fillOpacity: 0.2 };
     const styleSaved = { color: "#f59e0b", weight: 2.5, fillColor: "#f59e0b", fillOpacity: 0.32 };
     const styleHover = { color: "#34d399", weight: 3, fillColor: "#34d399", fillOpacity: 0.45 };
 
     function polyStyle(p) {
       if (p.is_saved) return styleSaved;
       if (p.is_sold) return styleSold;
+      if (p.is_redemption) return styleRedemption;
       return styleNormal;
     }
 
@@ -169,6 +175,9 @@
       const badges = [];
       if (p.is_sold) {
         badges.push(`<span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">Sold${p.winning_bid ? " " + esc(p.winning_bid) : ""}</span>`);
+      }
+      if (p.is_redemption) {
+        badges.push(`<span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">Redemption${p.redemption_deadline ? " (" + esc(p.redemption_deadline) + ")" : ""}</span>`);
       }
       if (p.borders_public_land) {
         badges.push(`<span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">Public Land${p.public_land_name ? ": " + esc(p.public_land_name) : ""}</span>`);
@@ -249,6 +258,7 @@
       const publicLand = document.getElementById("f-public").checked;
       const roadOnly = document.getElementById("f-road").checked;
       const saved = document.getElementById("f-saved").checked;
+      const hideRedemption = document.getElementById("f-hide-redemption").checked;
       const showSold = document.getElementById("f-show-sold").checked;
 
       if (county) params.set("county", county);
@@ -258,6 +268,7 @@
       if (publicLand) params.set("public_land", "1");
       if (roadOnly) params.set("road_only", "1");
       if (saved) params.set("saved", "1");
+      if (hideRedemption) params.set("hide_redemption", "1");
       if (showSold) params.set("show_sold", "1");
 
       const countEl = document.getElementById("parcel-count");
@@ -300,6 +311,7 @@
       document.getElementById("f-public").checked = false;
       document.getElementById("f-road").checked = false;
       document.getElementById("f-saved").checked = false;
+      document.getElementById("f-hide-redemption").checked = false;
       document.getElementById("f-show-sold").checked = false;
       loadParcels();
     });
