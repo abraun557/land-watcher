@@ -63,7 +63,7 @@ def _query_arcgis_features(client: httpx.Client, url: str, bbox: tuple[float, fl
                 continue
             raw_feats = data.get("features") or []
             if not raw_feats:
-                continue
+                return []
             normalized = []
             for rf in raw_feats:
                 props = rf.get("properties") if "properties" in rf else (rf.get("attributes") or {})
