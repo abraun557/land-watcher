@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import httpx
 import psycopg
 from app.celery_app import celery_app
@@ -29,6 +30,7 @@ VALUES (
     %(parcel_id)s, %(acreage)s, %(min_bid)s, %(closing_at)s, %(url)s, %(metadata)s::jsonb, %(raw_hash)s
 )
 ON CONFLICT (source_id, external_id) DO UPDATE SET
+    county = EXCLUDED.county,
     title = EXCLUDED.title,
     parcel_id = COALESCE(EXCLUDED.parcel_id, listings.parcel_id),
     acreage = COALESCE(EXCLUDED.acreage, listings.acreage),
@@ -73,7 +75,7 @@ def scrape_source(self, slug: str):
                             "source_id": source_id,
                             "external_id": item.external_id,
                             "state": item.state,
-                            "county": item.county,
+                            "county": re.sub(r"[\u200b\u200c\u200d\ufeff]", "", item.county or "").strip(),
                             "title": item.title,
                             "parcel_id": item.parcel_id,
                             "acreage": item.acreage,
