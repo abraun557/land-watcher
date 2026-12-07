@@ -7,14 +7,17 @@ import psycopg
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 PUBLIC_LAND_ENDPOINTS = [
-    "https://dnrmaps.wi.gov/arcgis/rest/services/WM_Public_Access_Lands/WM_Public_Access_Lands_WTM_Ext/MapServer/0/query",
-    "https://dnrmaps.wi.gov/arcgis/rest/services/WM_Public_Access_Lands/WM_Public_Access_Lands_WTM_Ext/MapServer/1/query",
+    "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_PUBLIC_LAND_WTM_Ext/MapServer/0/query",
+    "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_PUBLIC_LAND_WTM_Ext/MapServer/1/query",
+    "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_PUBLIC_LAND_WTM_Ext/MapServer/2/query",
+    "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_PUBLIC_LAND_WTM_Ext/MapServer/3/query",
+    "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_PUBLIC_LAND_WTM_Ext/MapServer/4/query",
+    "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_PUBLIC_LAND_WTM_Ext/MapServer/5/query",
+    "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_PUBLIC_LAND_WTM_Ext/MapServer/6/query",
+    "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_Managed_Lands_Dissolved_WTM_Ext/MapServer/0/query",
 ]
 
-MFL_ENDPOINTS = [
-    "https://dnrmaps.wi.gov/arcgis/rest/services/FR_MFL_FCL_Open_Lands/FR_MFL_FCL_Open_Lands_WTM_Ext/MapServer/0/query",
-    "https://dnrmaps.wi.gov/arcgis/rest/services/FR_MFL_FCL_Open_Lands/FR_MFL_FCL_Open_Lands_WTM_Ext/MapServer/1/query",
-]
+MFL_ENDPOINTS = []
 
 ROAD_ENDPOINTS = [
     "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/2/query",
@@ -23,27 +26,53 @@ ROAD_ENDPOINTS = [
 ]
 
 
+def _esri_geom_to_geojson(geom: dict | None) -> dict | None:
+    if not isinstance(geom, dict):
+        return None
+    if "type" in geom and "coordinates" in geom:
+        return geom
+    if "rings" in geom and geom["rings"]:
+        return {"type": "Polygon", "coordinates": geom["rings"]}
+    if "paths" in geom and geom["paths"]:
+        return {"type": "MultiLineString", "coordinates": geom["paths"]}
+    if "x" in geom and "y" in geom:
+        return {"type": "Point", "coordinates": [geom["x"], geom["y"]]}
+    return None
+
+
 def _query_arcgis_features(client: httpx.Client, url: str, bbox: tuple[float, float, float, float]) -> list[dict]:
     xmin, ymin, xmax, ymax = bbox
-    params = {
-        "where": "1=1",
-        "geometry": f"{xmin},{ymin},{xmax},{ymax}",
-        "geometryType": "esriGeometryEnvelope",
-        "inSR": "4326",
-        "spatialRel": "esriSpatialRelIntersects",
-        "outFields": "*",
-        "returnGeometry": "true",
-        "outSR": "4326",
-        "f": "geojson",
-    }
-    try:
-        resp = client.get(url, params=params, timeout=15.0)
-        if resp.status_code != 200:
-            return []
-        data = resp.json()
-        return data.get("features") or []
-    except Exception:
-        return []
+    for out_fmt in ("geojson", "json"):
+        params = {
+            "where": "1=1",
+            "geometry": f"{xmin},{ymin},{xmax},{ymax}",
+            "geometryType": "esriGeometryEnvelope",
+            "inSR": "4326",
+            "spatialRel": "esriSpatialRelIntersects",
+            "outFields": "*",
+            "returnGeometry": "true",
+            "outSR": "4326",
+            "f": out_fmt,
+        }
+        try:
+            resp = client.get(url, params=params, timeout=15.0)
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if not isinstance(data, dict) or data.get("error"):
+                continue
+            raw_feats = data.get("features") or []
+            if not raw_feats:
+                continue
+            normalized = []
+            for rf in raw_feats:
+                props = rf.get("properties") if "properties" in rf else (rf.get("attributes") or {})
+                geom = _esri_geom_to_geojson(rf.get("geometry"))
+                normalized.append({"properties": props, "geometry": geom})
+            return normalized
+        except Exception:
+            continue
+    return []
 
 
 def _extract_label(props: dict, keys: tuple[str, ...]) -> str:
@@ -115,7 +144,7 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                             borders_public = True
                             public_name = _extract_label(
                                 feat.get("properties") or {},
-                                ("PROP_NAME", "PROPERTY_NAME", "PROJECT_NAME", "UNIT_NAME", "OWNER_TYPE", "MANAGER"),
+                                ("PROP_NAME_LABEL", "FR_PROP_NAME", "PROP_NAME", "PROPERTY_NAME", "PROJECT_NAME", "UNIT_NAME", "OWNER_TYPE", "MANAGER"),
                             )
                             break
                     if borders_public:
