@@ -115,7 +115,7 @@ def scrape_source(self, slug: str):
 
 @celery_app.task
 def geocode_wi_parcels(limit: int = 500) -> dict:
-    """Batch-geocode WI listings with a parcel_id into PostGIS using SCO Statewide Parcels."""
+    """Batch-fetch WI parcel boundary polygons + centroids into PostGIS."""
     geocoded = 0
     checked = 0
 
@@ -126,7 +126,7 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                 SELECT id, county, COALESCE(parcel_id, metadata->>'tax_id') AS pin
                 FROM listings
                 WHERE state = 'WI'
-                  AND location IS NULL
+                  AND boundary IS NULL
                   AND COALESCE(parcel_id, metadata->>'tax_id') IS NOT NULL
                 ORDER BY id DESC
                 LIMIT %s;
@@ -141,10 +141,10 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
             if clean_pin:
                 by_county.setdefault(county.strip().upper(), []).append((lid, clean_pin))
 
-        with httpx.Client(timeout=25.0) as client:
+        with httpx.Client(timeout=30.0) as client:
             for county_upper, items in by_county.items():
-                for i in range(0, len(items), 40):
-                    batch = items[i : i + 40]
+                for i in range(0, len(items), 30):
+                    batch = items[i : i + 30]
                     checked += len(batch)
                     pin_map = {pin: lid for lid, pin in batch}
                     in_clause = ",".join(f"'{p.replace(chr(39), '')}'" for p in pin_map)
@@ -158,10 +158,9 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                         params={
                             "where": where,
                             "outFields": "PARCELID,TAXPARCELID,PROPCLASS,CNTASSDVALUE,GISACRES",
-                            "returnGeometry": "false",
-                            "returnCentroid": "true",
+                            "returnGeometry": "true",
                             "outSR": "4326",
-                            "f": "json",
+                            "f": "geojson",
                         },
                     )
                     resp.raise_for_status()
@@ -169,37 +168,45 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
 
                     with conn.cursor() as cur:
                         for feat in data.get("features", []):
-                            attrs = feat.get("attributes") or {}
-                            centroid = feat.get("centroid") or {}
-                            lon, lat = centroid.get("x"), centroid.get("y")
-                            if lon is None or lat is None:
+                            props = feat.get("properties") or {}
+                            geom = feat.get("geometry")
+                            if not geom:
                                 continue
 
                             matched_pin = (
-                                attrs.get("PARCELID")
-                                if attrs.get("PARCELID") in pin_map
-                                else attrs.get("TAXPARCELID")
+                                props.get("PARCELID")
+                                if props.get("PARCELID") in pin_map
+                                else props.get("TAXPARCELID")
                             )
                             lid = pin_map.get(matched_pin)
                             if not lid:
                                 continue
 
                             extra_meta = {
-                                "lat": round(float(lat), 6),
-                                "lon": round(float(lon), 6),
-                                "assessed_value": attrs.get("CNTASSDVALUE"),
-                                "prop_class": attrs.get("PROPCLASS"),
+                                "assessed_value": props.get("CNTASSDVALUE"),
+                                "prop_class": props.get("PROPCLASS"),
                             }
                             cur.execute(
                                 """
+                                WITH g AS (
+                                    SELECT ST_Multi(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326))) AS geom
+                                ),
+                                pt AS (
+                                    SELECT ST_PointOnSurface(geom) AS p, geom FROM g
+                                )
                                 UPDATE listings
                                 SET
-                                    location = ST_SetSRID(ST_MakePoint(%s, %s), 4326),
+                                    boundary = pt.geom,
+                                    location = pt.p,
                                     acreage = COALESCE(acreage, %s),
-                                    metadata = metadata || %s::jsonb
-                                WHERE id = %s;
+                                    metadata = metadata || %s::jsonb || jsonb_build_object(
+                                        'lat', ROUND(ST_Y(pt.p)::numeric, 6),
+                                        'lon', ROUND(ST_X(pt.p)::numeric, 6)
+                                    )
+                                FROM pt
+                                WHERE listings.id = %s;
                                 """,
-                                (lon, lat, attrs.get("GISACRES"), json.dumps(extra_meta), lid),
+                                (json.dumps(geom), props.get("GISACRES"), json.dumps(extra_meta), lid),
                             )
                             geocoded += 1
                     conn.commit()

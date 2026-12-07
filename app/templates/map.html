@@ -53,14 +53,47 @@
       attribution: "Esri World Imagery"
     });
 
-    const map = L.map("map", { center: [44.78, -89.82], zoom: 7, layers: [satellite] });
-    L.control.layers({ "Satellite": satellite, "Street": street }).addTo(map);
+    const baseStyle = { color: "#10b981", weight: 2, fillColor: "#10b981", fillOpacity: 0.22 };
+    const hoverStyle = { color: "#34d399", weight: 3, fillColor: "#34d399", fillOpacity: 0.45 };
 
     const clusters = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45 });
-    map.addLayer(clusters);
+    const boundaries = L.geoJSON(null, {
+      style: () => baseStyle,
+      onEachFeature: (feat, layer) => {
+        layer.bindPopup(buildPopup(feat.properties));
+        layer.on("mouseover", () => layer.setStyle(hoverStyle));
+        layer.on("mouseout", () => layer.setStyle(baseStyle));
+      }
+    });
+
+    const map = L.map("map", { center: [44.78, -89.82], zoom: 7, layers: [satellite, boundaries, clusters] });
+    L.control.layers(
+      { "Satellite": satellite, "Street": street },
+      { "Parcel Lines": boundaries, "Pins": clusters }
+    ).addTo(map);
 
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+
+    function buildPopup(p) {
+      const meta = [
+        p.county ? `${esc(p.county)} County` : null,
+        p.acres ? esc(p.acres) : null,
+        p.bid ? esc(p.bid) : null,
+        p.assessed ? `Assessed $${Number(p.assessed).toLocaleString()}` : null
+      ].filter(Boolean).join(" &middot; ");
+
+      return `
+        <div class="space-y-1.5 max-w-xs">
+          <div class="font-semibold text-slate-100">${esc(p.title)}</div>
+          <div class="text-xs text-emerald-300">${meta}</div>
+          <div class="flex items-center gap-3 pt-1 text-xs">
+            <a href="${esc(p.url)}" target="_blank" class="text-sky-400 hover:underline font-medium">Listing / PDF</a>
+            <a href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank" class="text-emerald-400 hover:underline font-medium">Google Maps</a>
+          </div>
+        </div>
+      `;
     }
 
     async function loadParcels() {
@@ -82,36 +115,21 @@
       const geojson = await res.json();
 
       clusters.clearLayers();
+      boundaries.clearLayers();
       const bounds = [];
 
       for (const feat of geojson.features) {
-        const [lon, lat] = feat.geometry.coordinates;
         const p = feat.properties;
-        bounds.push([lat, lon]);
-
-        const meta = [
-          p.county ? `${esc(p.county)} County` : null,
-          p.acres ? esc(p.acres) : null,
-          p.bid ? esc(p.bid) : null,
-          p.assessed ? `Assessed $${Number(p.assessed).toLocaleString()}` : null
-        ].filter(Boolean).join(" &middot; ");
-
-        const popup = `
-          <div class="space-y-1.5 max-w-xs">
-            <div class="font-semibold text-slate-100">${esc(p.title)}</div>
-            <div class="text-xs text-emerald-300">${meta}</div>
-            <div class="flex items-center gap-3 pt-1 text-xs">
-              <a href="${esc(p.url)}" target="_blank" class="text-sky-400 hover:underline font-medium">Listing / PDF</a>
-              <a href="https://www.google.com/maps?q=${lat},${lon}" target="_blank" class="text-emerald-400 hover:underline font-medium">Google Maps</a>
-            </div>
-          </div>
-        `;
-        clusters.addLayer(L.marker([lat, lon]).bindPopup(popup));
+        bounds.push([p.lat, p.lon]);
+        clusters.addLayer(L.marker([p.lat, p.lon]).bindPopup(buildPopup(p)));
+        if (feat.geometry && feat.geometry.type !== "Point") {
+          boundaries.addData(feat);
+        }
       }
 
       countEl.textContent = `${geojson.features.length} mapped`;
       if (bounds.length > 0) {
-        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 15 });
+        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
       }
     }
 

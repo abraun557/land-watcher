@@ -1,4 +1,5 @@
-﻿import os
+﻿import json
+import os
 import psycopg
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
@@ -214,7 +215,8 @@ def parcels_geojson(
         "SELECT id, county, title, COALESCE(metadata->>'catalog_url', url), "
         "COALESCE(metadata->>'acres_display', CASE WHEN acreage IS NOT NULL THEN ROUND(acreage, 2)::text || ' ac' END), "
         "metadata->>'bid_display', metadata->>'assessed_value', "
-        "ST_X(location::geometry), ST_Y(location::geometry) "
+        "ST_X(location::geometry), ST_Y(location::geometry), "
+        "ST_AsGeoJSON(boundary) "
         "FROM listings WHERE location IS NOT NULL"
     )
     params: list = []
@@ -237,23 +239,31 @@ def parcels_geojson(
             cur.execute(sql, params)
             rows = cur.fetchall()
 
-    features = [
-        {
-            "type": "Feature",
-            "geometry": {"type": "Point", "coordinates": [float(lon), float(lat)]},
-            "properties": {
-                "id": lid,
-                "county": cty,
-                "title": title,
-                "url": url,
-                "acres": acres,
-                "bid": bid,
-                "assessed": assessed,
-            },
+    features = []
+    for lid, cty, title, url, acres, bid, assessed, lon, lat, boundary_json in rows:
+        if lon is None or lat is None:
+            continue
+        geom = json.loads(boundary_json) if boundary_json else {
+            "type": "Point",
+            "coordinates": [float(lon), float(lat)],
         }
-        for lid, cty, title, url, acres, bid, assessed, lon, lat in rows
-        if lon is not None and lat is not None
-    ]
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": geom,
+                "properties": {
+                    "id": lid,
+                    "county": cty,
+                    "title": title,
+                    "url": url,
+                    "acres": acres,
+                    "bid": bid,
+                    "assessed": assessed,
+                    "lat": float(lat),
+                    "lon": float(lon),
+                },
+            }
+        )
     return JSONResponse({"type": "FeatureCollection", "features": features})
 
 
