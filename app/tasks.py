@@ -218,4 +218,10 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
     except Exception as exc:
         print(f"[spatial] Auto-tag failed after geocode: {exc}")
 
-    return {"checked": checked, "geocoded": geocoded, "spatial": spatial_stats}
+    alerts_sent = 0
+    try:
+        alerts_sent = dispatch_alerts()
+    except Exception as exc:
+        print(f"[alerts] Post-geocode dispatch failed: {exc}")
+
+    return {"checked": checked, "geocoded": geocoded, "spatial": spatial_stats, "alerts_sent": alerts_sent}

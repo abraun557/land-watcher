@@ -8,7 +8,7 @@ from fastapi import BackgroundTasks, FastAPI, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
-from app.alerts import send_test_alert
+from app.alerts import dispatch_alerts, ensure_alert_rule_columns, send_test_alert
 from app.spatial import tag_parcels_spatial
 from app.tasks import geocode_wi_parcels, scrape_source
 
@@ -75,6 +75,11 @@ def _fmt_winning_bid(raw: str | None) -> str | None:
         return f"${raw}"
 
 
+def _run_spatial_and_alerts() -> None:
+    tag_parcels_spatial(limit=500)
+    dispatch_alerts()
+
+
 @app.get("/sw.js")
 def service_worker():
     return PlainTextResponse(SW_JS, media_type="application/javascript")
@@ -121,6 +126,8 @@ def dashboard(
 
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
+            ensure_alert_rule_columns(cur)
+
             if view_mode == "states":
                 sql = (
                     f"SELECT state, COUNT(DISTINCT county), COUNT(*), MIN({bid_expr}) "
@@ -204,10 +211,17 @@ def dashboard(
                     listings.append((*row[:15], _fmt_winning_bid(row[15]), *row[16:]))
 
             cur.execute(
-                "SELECT id, name, state, county, max_bid, channel, target, trigger_type, min_acreage "
-                "FROM alert_rules WHERE is_active = TRUE ORDER BY id DESC;"
+                """
+                SELECT
+                    id, name, state, county, max_bid, channel, target, trigger_type, min_acreage,
+                    require_public_land, require_mfl, require_road_frontage
+                FROM alert_rules
+                WHERE is_active = TRUE
+                ORDER BY id DESC;
+                """
             )
             rules = cur.fetchall()
+        conn.commit()
 
     return templates.TemplateResponse(
         request,
@@ -585,7 +599,7 @@ def trigger_geocode():
 
 @app.post("/spatial-tag")
 def trigger_spatial_tag(background_tasks: BackgroundTasks):
-    background_tasks.add_task(tag_parcels_spatial, limit=500)
+    background_tasks.add_task(_run_spatial_and_alerts)
     return RedirectResponse(url="/?spatial=started", status_code=303)
 
 
@@ -597,15 +611,24 @@ def create_alert(
     min_acreage: str = Form(""),
     trigger_type: str = Form("both"),
     channel: str = Form("email"),
-    target: str = Form(...),
+    target: str = Form(""),
+    require_public_land: str = Form(""),
+    require_mfl: str = Form(""),
+    require_road_frontage: str = Form(""),
 ):
     max_bid_val = _parse_float(max_bid)
     min_acreage_val = _parse_float(min_acreage)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
+            ensure_alert_rule_columns(cur)
             cur.execute(
-                "INSERT INTO alert_rules (name, state, county, max_bid, min_acreage, trigger_type, channel, target) "
-                "VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s);",
+                """
+                INSERT INTO alert_rules (
+                    name, state, county, max_bid, min_acreage, trigger_type, channel, target,
+                    require_public_land, require_mfl, require_road_frontage
+                )
+                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                """,
                 (
                     name.strip(),
                     county.strip() or None,
@@ -614,6 +637,9 @@ def create_alert(
                     trigger_type,
                     channel,
                     target.strip(),
+                    require_public_land == "1",
+                    require_mfl == "1",
+                    require_road_frontage == "1",
                 ),
             )
         conn.commit()

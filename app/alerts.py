@@ -10,6 +10,24 @@ TWILIO_URL = os.getenv("TWILIO_URL", "").strip()
 VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "").strip()
 VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "mailto:admin@example.com").strip()
 
+SOLD_EXPR = (
+    "(COALESCE(l.metadata->>'status', '') = 'sold' "
+    "OR NULLIF(l.metadata->>'winning_bid', '') IS NOT NULL "
+    "OR (l.closing_at IS NOT NULL AND l.closing_at < NOW()) "
+    "OR STRPOS(LOWER(l.title), '[sold') > 0)"
+)
+
+
+def ensure_alert_rule_columns(cur) -> None:
+    cur.execute(
+        """
+        ALTER TABLE alert_rules
+            ADD COLUMN IF NOT EXISTS require_public_land BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS require_mfl BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS require_road_frontage BOOLEAN NOT NULL DEFAULT FALSE;
+        """
+    )
+
 
 def _build_apprise_url(channel: str, target: str) -> str:
     target = target.strip()
@@ -93,7 +111,12 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
                 l.metadata->>'acres_display',
                 CASE WHEN l.acreage IS NOT NULL THEN ROUND(l.acreage, 2)::text || ' ac' END
             ),
-            l.closing_at
+            l.closing_at,
+            COALESCE((l.metadata->>'borders_public_land')::boolean, FALSE),
+            COALESCE(l.metadata->>'public_land_name', ''),
+            COALESCE((l.metadata->>'borders_mfl')::boolean, FALSE),
+            COALESCE((l.metadata->>'has_road_frontage')::boolean, FALSE),
+            COALESCE(l.metadata->>'road_name', '')
         FROM alert_rules r
         JOIN listings l
           ON (r.county IS NULL OR LOWER(r.county) = LOWER(l.county))
@@ -105,12 +128,25 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
                r.min_acreage IS NULL
                OR COALESCE(l.acreage, NULLIF(l.metadata->>'acres', '')::numeric) >= r.min_acreage
              )
+         AND (
+               NOT COALESCE(r.require_public_land, FALSE)
+               OR COALESCE((l.metadata->>'borders_public_land')::boolean, FALSE) = TRUE
+             )
+         AND (
+               NOT COALESCE(r.require_mfl, FALSE)
+               OR COALESCE((l.metadata->>'borders_mfl')::boolean, FALSE) = TRUE
+             )
+         AND (
+               NOT COALESCE(r.require_road_frontage, FALSE)
+               OR COALESCE((l.metadata->>'has_road_frontage')::boolean, FALSE) = TRUE
+             )
         LEFT JOIN alert_deliveries d
           ON d.rule_id = r.id
          AND d.listing_id = l.id
          AND d.alert_type = %s
         WHERE r.is_active = TRUE
           AND r.trigger_type IN (%s, 'both')
+          AND NOT {SOLD_EXPR}
           AND d.id IS NULL
           {extra_where};
         """,
@@ -118,9 +154,22 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
     )
     matches = cur.fetchall()
 
-    for rule_id, rule_name, channel, target, listing_id, county, title, url, bid, acres, closing_at in matches:
+    for (
+        rule_id, rule_name, channel, target, listing_id, county, title, url,
+        bid, acres, closing_at, borders_public, public_name, borders_mfl, has_road, road_name
+    ) in matches:
         close_str = closing_at.strftime("Ends %b %d, %I:%M %p") if closing_at else None
-        details = " | ".join(part for part in (f"{county} County", acres, bid, close_str) if part)
+        spatial_tags = []
+        if borders_public:
+            spatial_tags.append(f"Public Land: {public_name}" if public_name else "Public Land")
+        if borders_mfl:
+            spatial_tags.append("MFL Open")
+        if has_road:
+            spatial_tags.append(f"Road: {road_name}" if road_name else "Road Frontage")
+
+        details = " | ".join(
+            part for part in (f"{county} County", acres, bid, close_str, *spatial_tags) if part
+        )
         body = f"{title}\n{details}"
         try:
             send_notification(channel, target, f"{subject_prefix}: {rule_name}", body, url)
@@ -142,6 +191,7 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
 def dispatch_alerts() -> int:
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
+            ensure_alert_rule_columns(cur)
             new_sent = _run_alert_pass(
                 cur,
                 alert_type="new",
