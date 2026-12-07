@@ -100,7 +100,7 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
             cur.execute(sql, (limit,))
             rows = cur.fetchall()
 
-        with httpx.Client(headers={"User-Agent": "LandWatcherBot/1.0"}) as client:
+        with conn.cursor() as cur, httpx.Client(headers={"User-Agent": "LandWatcherBot/1.0"}) as client:
             for lid, parcel_geojson, xmin, ymin, xmax, ymax in rows:
                 bbox = (float(xmin), float(ymin), float(xmax), float(ymax))
                 borders_public = False
@@ -109,55 +109,54 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                 has_road = False
                 road_name = ""
 
-                with conn.cursor() as cur:
-                    for ep in PUBLIC_LAND_ENDPOINTS:
-                        for feat in _query_arcgis_features(client, ep, bbox):
-                            if _within_meters(cur, parcel_geojson, feat.get("geometry"), 15.0):
-                                borders_public = True
-                                public_name = _extract_label(
-                                    feat.get("properties") or {},
-                                    ("PROP_NAME", "PROPERTY_NAME", "PROJECT_NAME", "UNIT_NAME", "OWNER_TYPE", "MANAGER"),
-                                )
-                                break
-                        if borders_public:
+                for ep in PUBLIC_LAND_ENDPOINTS:
+                    for feat in _query_arcgis_features(client, ep, bbox):
+                        if _within_meters(cur, parcel_geojson, feat.get("geometry"), 15.0):
+                            borders_public = True
+                            public_name = _extract_label(
+                                feat.get("properties") or {},
+                                ("PROP_NAME", "PROPERTY_NAME", "PROJECT_NAME", "UNIT_NAME", "OWNER_TYPE", "MANAGER"),
+                            )
                             break
+                    if borders_public:
+                        break
 
-                    for ep in MFL_ENDPOINTS:
-                        for feat in _query_arcgis_features(client, ep, bbox):
-                            if _within_meters(cur, parcel_geojson, feat.get("geometry"), 15.0):
-                                borders_mfl = True
-                                break
-                        if borders_mfl:
+                for ep in MFL_ENDPOINTS:
+                    for feat in _query_arcgis_features(client, ep, bbox):
+                        if _within_meters(cur, parcel_geojson, feat.get("geometry"), 15.0):
+                            borders_mfl = True
                             break
+                    if borders_mfl:
+                        break
 
-                    for ep in ROAD_ENDPOINTS:
-                        for feat in _query_arcgis_features(client, ep, bbox):
-                            if _within_meters(cur, parcel_geojson, feat.get("geometry"), 25.0):
-                                has_road = True
-                                road_name = _extract_label(
-                                    feat.get("properties") or {},
-                                    ("FULLNAME", "BASENAME", "NAME"),
-                                )
-                                break
-                        if has_road:
+                for ep in ROAD_ENDPOINTS:
+                    for feat in _query_arcgis_features(client, ep, bbox):
+                        if _within_meters(cur, parcel_geojson, feat.get("geometry"), 25.0):
+                            has_road = True
+                            road_name = _extract_label(
+                                feat.get("properties") or {},
+                                ("FULLNAME", "BASENAME", "NAME"),
+                            )
                             break
+                    if has_road:
+                        break
 
-                    patch = {
-                        "borders_public_land": borders_public,
-                        "public_land_name": public_name,
-                        "borders_mfl": borders_mfl,
-                        "has_road_frontage": has_road,
-                        "road_name": road_name,
-                        "spatial_checked_at": datetime.now(timezone.utc).isoformat(),
-                    }
-                    cur.execute(
-                        """
-                        UPDATE listings
-                        SET metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb
-                        WHERE id = %s;
-                        """,
-                        (json.dumps(patch), lid),
-                    )
+                patch = {
+                    "borders_public_land": borders_public,
+                    "public_land_name": public_name,
+                    "borders_mfl": borders_mfl,
+                    "has_road_frontage": has_road,
+                    "road_name": road_name,
+                    "spatial_checked_at": datetime.now(timezone.utc).isoformat(),
+                }
+                cur.execute(
+                    """
+                    UPDATE listings
+                    SET metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb
+                    WHERE id = %s;
+                    """,
+                    (json.dumps(patch), lid),
+                )
                 conn.commit()
 
                 checked += 1
