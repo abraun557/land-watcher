@@ -38,4 +38,14 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=20, hour=6),
         "args": ("wi_douglas_pdf",),
     },
+    "scrape-wi-forest-pdf-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=25, hour=6),
+        "args": ("wi_forest_pdf",),
+    },
+    "scrape-wi-sawyer-pdf-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=30, hour=6),
+        "args": ("wi_sawyer_pdf",),
+    },
 }
