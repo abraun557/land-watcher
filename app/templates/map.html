@@ -53,6 +53,30 @@
       attribution: "Esri World Imagery"
     });
 
+    const wetlands = L.tileLayer.wms(
+      "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/services/Wetlands/MapServer/WMSServer",
+      {
+        layers: "1",
+        format: "image/png",
+        transparent: true,
+        opacity: 0.6,
+        maxZoom: 19,
+        attribution: "USFWS NWI"
+      }
+    );
+
+    const floodplain = L.tileLayer.wms(
+      "https://hazards.fema.gov/arcgis/services/public/NFHLWMS/MapServer/WMSServer",
+      {
+        layers: "28",
+        format: "image/png",
+        transparent: true,
+        opacity: 0.6,
+        maxZoom: 19,
+        attribution: "FEMA NFHL"
+      }
+    );
+
     const baseStyle = { color: "#10b981", weight: 2, fillColor: "#10b981", fillOpacity: 0.22 };
     const hoverStyle = { color: "#34d399", weight: 3, fillColor: "#34d399", fillOpacity: 0.45 };
 
@@ -69,7 +93,12 @@
     const map = L.map("map", { center: [44.78, -89.82], zoom: 7, layers: [satellite, boundaries, clusters] });
     L.control.layers(
       { "Satellite": satellite, "Street": street },
-      { "Parcel Lines": boundaries, "Pins": clusters }
+      {
+        "Parcel Lines": boundaries,
+        "Pins": clusters,
+        "Wetlands (NWI)": wetlands,
+        "FEMA Floodplain": floodplain
+      }
     ).addTo(map);
 
     function esc(s) {
