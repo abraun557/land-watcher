@@ -1,229 +1,198 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import io
 import re
+from typing import Any
 from urllib.parse import urljoin
+
 from bs4 import BeautifulSoup
-from curl_cffi import requests as cf_requests
+import httpx
 from pypdf import PdfReader
+
 from app.models import NormalizedListing
 from app.scrapers.base import BaseScraper, register_scraper
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-}
+HEADERS = {"User-Agent": "Mozilla/5.0"}
 
-MUNI_RE = re.compile(r"^((?:Town|City|Village)\s+of\s+[A-Za-z.\s'-]+)$", re.IGNORECASE)
-TWP_RNG_RE = re.compile(
-    r"^Township\s+(\d+)\s+North\s*,?\s*Range\s+(\d+)\s+(East|West)\s*:?$",
-    re.IGNORECASE,
+NEWS_URLS = [
+    "https://ashlandcountywi.gov/index.asp?SEC=7FC53493-5C7B-42A9-8ADC-4A908208F33D&DE=D55D4A80-5966-45DB-A89E-12D3A5739D49",
+    "https://ashlandcountywi.gov/index.asp?SEC=7FC53493-5C7B-42A9-8ADC-4A908208F33D&DE=0DF2357A-3165-4F63-B9B4-14BD68AA903F",
+    "https://ashlandcountywi.gov/index.asp?SEC=7FC53493-5C7B-42A9-8ADC-4A908208F33D",
+]
+
+FALLBACK_PDF_URLS = [
+    "https://ashlandcountywi.gov/uploads/dm/7589/2025_Foreclosure_Sale_Price_List_22326.pdf",
+    "https://ashlandcountywi.gov/vertical/sites/%7B215E4EAC-21AA-4D0B-8377-85A847C0D0ED%7D/uploads/2025_Foreclosure_Sale_Price_List_11-19-25.pdf",
+]
+
+TAX_ID_RE = re.compile(r"^(\d{3}-\d{5}-\d{4})\s+(.*)$")
+TAIL_RE = re.compile(
+    r"^(?P<muni>.+?)\s+(?P<year>(?:19|20)\d{2})\s+(?P<acres>\d+(?:\.\d+)?)\s+(?P<price>[\d,]+\.\d{2}\$|To be listed with\s+.+?)(?:\s+(?P<accepted>Y))?$",
+    re.DOTALL,
 )
-SEC_RE = re.compile(r"^Section\s+(\d{1,2})\s*:?$", re.IGNORECASE)
-MONEY_END_RE = re.compile(r"\$([\d,]+(?:\.\d{2})?)\s*$")
-QQ_RE = re.compile(r"\b(NE|NW|SE|SW)\s*1/4\s+(NE|NW|SE|SW)\s*1/4\b", re.IGNORECASE)
-Q_RE = re.compile(r"\b(NE|NW|SE|SW)\s*1/4\b", re.IGNORECASE)
-ACRES_RE = re.compile(r"(?<![-\d.])(\d+(?:\.\d+)?)\s*A\b", re.IGNORECASE)
 
 
-def _pick_latest_notice_pdf(html: str, page_url: str) -> str | None:
-    candidates: list[tuple[int, str]] = []
-    soup = BeautifulSoup(html, "html.parser")
-    for a in soup.find_all("a", href=True):
-        href = urljoin(page_url, a["href"].strip())
-        lower = href.lower()
-        if not lower.endswith(".pdf"):
-            continue
-        if "tax_deed_notice" not in lower and "tax-deed-notice" not in lower:
-            continue
-        ym = re.search(r"(20\d{2})", lower)
-        candidates.append((int(ym.group(1)) if ym else 0, href))
-    if not candidates:
+def _parse_money(val: str | None) -> Decimal | None:
+    if not val:
         return None
-    candidates.sort(key=lambda item: (item[0], item[1]))
-    return candidates[-1][1]
+    cleaned = val.replace("$", "").replace(",", "").strip()
+    try:
+        return Decimal(cleaned)
+    except InvalidOperation:
+        return None
 
 
-def _extract_acres(text: str) -> float | None:
-    for m in ACRES_RE.finditer(text):
-        prefix = text[max(0, m.start() - 12) : m.start()].upper()
-        if "LESS" in prefix:
+def _parse_decimal(val: str | None) -> Decimal | None:
+    if not val:
+        return None
+    try:
+        return Decimal(val.strip())
+    except InvalidOperation:
+        return None
+
+
+def _discover_pdf_url(client: httpx.Client, fallback_url: str) -> str:
+    candidates: list[str] = []
+    for page_url in NEWS_URLS:
+        try:
+            r = client.get(page_url, timeout=20)
+            if r.status_code != 200:
+                continue
+            soup = BeautifulSoup(r.text, "html.parser")
+            for a in soup.find_all("a", href=True):
+                href = urljoin(str(r.url), a["href"].strip())
+                label = " ".join(a.get_text(" ", strip=True).split()).lower()
+                if ".pdf" in href.lower() and (
+                    "foreclosure" in href.lower()
+                    or "price_list" in href.lower()
+                    or "foreclosure" in label
+                    or "price list" in label
+                ):
+                    if href not in candidates:
+                        candidates.append(href)
+        except Exception:
             continue
-        val = float(m.group(1))
-        if 0 < val <= 5000:
-            return val
-    return None
+
+    for url in candidates + [fallback_url] + FALLBACK_PDF_URLS:
+        try:
+            head = client.head(url, timeout=15)
+            if head.status_code == 200:
+                return url
+        except Exception:
+            continue
+
+    return fallback_url
+
+
+def parse_ashland_pdf_bytes(pdf_bytes: bytes, source_url: str) -> list[NormalizedListing]:
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    lines: list[str] = []
+    skip_prefixes = (
+        "Updated ",
+        "Tax ID",
+        "Abbreviated",
+        "Description Municipality",
+        "Year of",
+        "Tax Deed Acres",
+        "Appraised Value/",
+        "Listing Price",
+        "Accepted",
+        "Offer",
+        "County Foreclosure Sale List",
+    )
+    for page in reader.pages:
+        raw = page.extract_text() or ""
+        for ln in raw.splitlines():
+            s = " ".join(ln.split())
+            if not s or any(s.startswith(p) for p in skip_prefixes):
+                continue
+            lines.append(s)
+
+    records: list[tuple[str, str]] = []
+    cur_id: str | None = None
+    cur_buf: list[str] = []
+
+    for line in lines:
+        m = TAX_ID_RE.match(line)
+        if m:
+            if cur_id is not None:
+                records.append((cur_id, " ".join(cur_buf).strip()))
+            cur_id = m.group(1)
+            cur_buf = [m.group(2).strip()]
+        elif cur_id is not None:
+            cur_buf.append(line)
+
+    if cur_id is not None:
+        records.append((cur_id, " ".join(cur_buf).strip()))
+
+    listings: list[NormalizedListing] = []
+    for tax_id, body in records:
+        tm = TAIL_RE.match(body)
+        if tm:
+            desc = body[: tm.start()].strip()
+            muni = " ".join(tm.group("muni").split())
+            deed_year = tm.group("year")
+            acres = _parse_decimal(tm.group("acres"))
+            raw_price = tm.group("price").strip()
+            min_bid = _parse_money(raw_price)
+            accepted = tm.group("accepted") == "Y"
+        else:
+            desc = body
+            muni = ""
+            deed_year = ""
+            acres = None
+            raw_price = ""
+            min_bid = None
+            accepted = False
+
+        status = "sold" if accepted else "active"
+        acres_str = f"{acres:g} ac" if acres is not None else "N/A"
+        price_str = f"${min_bid:,.2f}" if min_bid is not None else raw_price
+        title_parts = [p for p in (muni, desc, acres_str, f"Tax ID {tax_id}") if p]
+        if accepted:
+            title_parts.append("[SOLD / OFFER ACCEPTED]")
+        title = " | ".join(title_parts)
+
+        listings.append(
+            NormalizedListing(
+                external_id=f"ashland_pdf:{tax_id}",
+                state="WI",
+                county="Ashland",
+                title=title[:180],
+                url=source_url,
+                parcel_id=tax_id,
+                acreage=acres,
+                min_bid=min_bid,
+                metadata={
+                    "source_platform": "Ashland County Foreclosure Sale Price List PDF",
+                    "catalog_url": source_url,
+                    "tax_id": tax_id,
+                    "legal_description": desc,
+                    "municipality": muni,
+                    "tax_deed_year": deed_year,
+                    "acres": float(acres) if acres is not None else None,
+                    "acres_display": acres_str,
+                    "min_bid": float(min_bid) if min_bid is not None else None,
+                    "bid_display": price_str,
+                    "accepted_offer": accepted,
+                    "status": status,
+                },
+            )
+        )
+
+    return listings
 
 
 @register_scraper("wi_ashland_pdf")
-class WisconsinAshlandPdfScraper(BaseScraper):
-    def _get_bytes(self, url: str) -> tuple[str, bytes]:
-        resp = self.client.get(url, headers=HEADERS, follow_redirects=True, timeout=30.0)
-        if resp.status_code == 403:
-            cf_resp = cf_requests.get(url, impersonate="chrome", timeout=30)
-            cf_resp.raise_for_status()
-            return str(cf_resp.url), cf_resp.content
+class WiAshlandPdfScraper(BaseScraper):
+    def __init__(self, base_url: str = FALLBACK_PDF_URLS[0]):
+        super().__init__(base_url)
+
+    def fetch(self) -> tuple[str, bytes]:
+        pdf_url = _discover_pdf_url(self.client, self.base_url)
+        resp = self.client.get(pdf_url, timeout=30)
         resp.raise_for_status()
-        return str(resp.url), resp.content
+        return pdf_url, resp.content
 
-    def fetch(self) -> dict:
-        pdf_url = self.base_url
-        if not pdf_url.lower().endswith(".pdf"):
-            final_page_url, html_bytes = self._get_bytes(self.base_url)
-            resolved = _pick_latest_notice_pdf(html_bytes.decode("utf-8", errors="ignore"), final_page_url)
-            if not resolved:
-                raise ValueError(f"No Ashland Tax Deed Notice PDF found at {final_page_url}")
-            pdf_url = resolved
-
-        final_pdf_url, pdf_bytes = self._get_bytes(pdf_url)
-        return {"pdf_url": final_pdf_url, "pdf_bytes": pdf_bytes}
-
-    def parse(self, raw_data: dict) -> list[NormalizedListing]:
-        pdf_url = raw_data["pdf_url"]
-        reader = PdfReader(io.BytesIO(raw_data["pdf_bytes"]))
-
-        current_muni = "Ashland County"
-        current_twp: int | None = None
-        current_rng: int | None = None
-        current_rng_dir: str | None = None
-        current_sec: int | None = None
-        in_listings = False
-        buf: list[str] = []
-        raw_items: list[dict] = []
-
-        for page in reader.pages:
-            text = page.extract_text() or ""
-            for raw_line in text.splitlines():
-                line = " ".join(raw_line.split())
-                if not line:
-                    continue
-
-                m_muni = MUNI_RE.match(line)
-                if m_muni:
-                    buf = []
-                    current_muni = m_muni.group(1).strip().title()
-                    current_twp = None
-                    current_rng = None
-                    current_rng_dir = None
-                    current_sec = None
-                    in_listings = True
-                    continue
-
-                if not in_listings:
-                    continue
-
-                m_tr = TWP_RNG_RE.match(line)
-                if m_tr:
-                    buf = []
-                    current_twp = int(m_tr.group(1))
-                    current_rng = int(m_tr.group(2))
-                    current_rng_dir = m_tr.group(3)[0].upper()
-                    current_sec = None
-                    continue
-
-                m_sec = SEC_RE.match(line)
-                if m_sec:
-                    buf = []
-                    current_sec = int(m_sec.group(1))
-                    continue
-
-                buf.append(line)
-                joined = " ".join(buf)
-                m_money = MONEY_END_RE.search(joined)
-                if m_money:
-                    amount = float(m_money.group(1).replace(",", ""))
-                    desc = joined[: m_money.start()].strip()
-                    raw_items.append(
-                        {
-                            "muni": current_muni,
-                            "twp": current_twp,
-                            "rng": current_rng,
-                            "rng_dir": current_rng_dir,
-                            "sec": current_sec,
-                            "desc": desc,
-                            "amount": amount,
-                        }
-                    )
-                    buf = []
-
-        listings: list[NormalizedListing] = []
-        plss_counts: dict[str, int] = {}
-
-        for item in raw_items:
-            muni = item["muni"]
-            twp = item["twp"]
-            rng = item["rng"]
-            rng_dir = item["rng_dir"]
-            sec = item["sec"]
-            desc = item["desc"]
-            amount = item["amount"]
-
-            acres = _extract_acres(desc)
-            qq_match = QQ_RE.search(desc)
-            q_matches = Q_RE.findall(desc)
-
-            plss_qq = f"{qq_match.group(1).upper()}{qq_match.group(2).upper()}" if qq_match else None
-            plss_q = qq_match.group(2).upper() if qq_match else (q_matches[-1].upper() if q_matches else None)
-
-            if twp is not None and rng is not None and rng_dir and sec is not None:
-                base_code = f"T{twp:02d}N-R{rng:02d}{rng_dir}-S{sec:02d}"
-                if plss_qq:
-                    base_code = f"{base_code}-{plss_qq}"
-                elif plss_q:
-                    base_code = f"{base_code}-{plss_q}"
-                plss_label = f"T{twp}N R{rng}{rng_dir} Sec {sec}" + (f" ({plss_qq or plss_q})" if (plss_qq or plss_q) else "")
-            else:
-                slug_muni = re.sub(r"[^A-Z0-9]+", "_", muni.upper()).strip("_")
-                base_code = f"{slug_muni}-LOT"
-                plss_label = ""
-
-            seq = plss_counts.get(base_code, 0) + 1
-            plss_counts[base_code] = seq
-            ext_id = f"ashland_pdf:{base_code}:{seq}"
-
-            acres_str = f"{acres:g} ac" if acres is not None else "Acres N/A"
-            bid_display = f"${amount:,.2f} (Redemption)"
-            loc_part = plss_label or muni
-            title = f"{muni} | {loc_part} | {acres_str} | {desc} [Redemption]"
-
-            metadata: dict = {
-                "source_platform": "Ashland County Tax Deed Redemption Notice PDF",
-                "municipality": muni,
-                "catalog_url": pdf_url,
-                "gis_url": "https://experience.arcgis.com/experience/61405568ac9b48d285ae0cd5ff5379c8/",
-                "status": "redemption",
-                "redemption_deadline": "2026-09-01",
-                "min_bid": amount,
-                "bid_display": bid_display,
-            }
-            if acres is not None:
-                metadata["acres"] = acres
-                metadata["acres_display"] = acres_str
-            if twp is not None:
-                metadata["plss_township"] = twp
-            if rng is not None:
-                metadata["plss_range"] = rng
-            if rng_dir:
-                metadata["plss_range_dir"] = rng_dir
-            if sec is not None:
-                metadata["plss_section"] = sec
-            if plss_qq:
-                metadata["plss_qq"] = plss_qq
-            if plss_q:
-                metadata["plss_q"] = plss_q
-            if plss_label:
-                metadata["plss_label"] = plss_label
-
-            listings.append(
-                NormalizedListing(
-                    external_id=ext_id,
-                    state="WI",
-                    county="Ashland",
-                    title=title[:180],
-                    parcel_id=None,
-                    acreage=Decimal(str(acres)) if acres is not None else None,
-                    min_bid=Decimal(str(amount)),
-                    url=pdf_url,
-                    metadata=metadata,
-                )
-            )
-
-        return listings
+    def parse(self, raw_data: Any) -> list[NormalizedListing]:
+        pdf_url, pdf_bytes = raw_data
+        return parse_ashland_pdf_bytes(pdf_bytes, pdf_url)
