@@ -31,9 +31,13 @@
         <option value="{{ cty }}" {% if cty == selected_county %}selected{% endif %}>{{ cty }}</option>
         {% endfor %}
       </select>
-      <input id="f-q" type="text" name="q" value="{{ query }}" placeholder="Search..." class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-40" />
+      <input id="f-q" type="text" name="q" value="{{ query }}" placeholder="Search..." class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-36" />
       <input id="f-min-acres" type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-24" />
       <input id="f-max-bid" type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-28" />
+      <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 cursor-pointer shrink-0">
+        <input id="f-saved" type="checkbox" {% if saved_only %}checked{% endif %} class="accent-amber-400" />
+        <span>Saved</span>
+      </label>
       <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-lg text-sm font-medium shrink-0">Apply</button>
       <button type="button" id="f-clear" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg text-sm shrink-0">Clear</button>
     </form>
@@ -53,40 +57,52 @@
       attribution: "Esri World Imagery"
     });
 
-    const wetlands = L.tileLayer.wms(
-      "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/services/Wetlands/MapServer/WMSServer",
-      {
-        layers: "1",
-        format: "image/png",
-        transparent: true,
-        opacity: 0.6,
-        maxZoom: 19,
-        attribution: "USFWS NWI"
-      }
+    function arcgisTileLayer(serviceUrl, layerId, attribution) {
+      const Layer = L.TileLayer.extend({
+        getTileUrl: function (coords) {
+          const tileBounds = this._tileCoordsToBounds(coords);
+          const nw = L.CRS.EPSG3857.project(tileBounds.getNorthWest());
+          const se = L.CRS.EPSG3857.project(tileBounds.getSouthEast());
+          const bbox = `${nw.x},${se.y},${se.x},${nw.y}`;
+          return (
+            `${serviceUrl}/export?dpi=96&transparent=true&format=png32` +
+            `&layers=show:${layerId}&bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&f=image`
+          );
+        }
+      });
+      return new Layer("", { maxZoom: 19, opacity: 0.65, attribution });
+    }
+
+    const wetlands = arcgisTileLayer(
+      "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer",
+      "0",
+      "USFWS NWI"
     );
 
-    const floodplain = L.tileLayer.wms(
-      "https://hazards.fema.gov/arcgis/services/public/NFHLWMS/MapServer/WMSServer",
-      {
-        layers: "28",
-        format: "image/png",
-        transparent: true,
-        opacity: 0.6,
-        maxZoom: 19,
-        attribution: "FEMA NFHL"
-      }
+    const floodplain = arcgisTileLayer(
+      "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer",
+      "28",
+      "FEMA NFHL"
     );
 
-    const baseStyle = { color: "#10b981", weight: 2, fillColor: "#10b981", fillOpacity: 0.22 };
-    const hoverStyle = { color: "#34d399", weight: 3, fillColor: "#34d399", fillOpacity: 0.45 };
+    const styleNormal = { color: "#10b981", weight: 2, fillColor: "#10b981", fillOpacity: 0.22 };
+    const styleSaved = { color: "#f59e0b", weight: 2.5, fillColor: "#f59e0b", fillOpacity: 0.32 };
+    const styleHover = { color: "#34d399", weight: 3, fillColor: "#34d399", fillOpacity: 0.45 };
 
+    const parcelIndex = new Map();
     const clusters = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45 });
     const boundaries = L.geoJSON(null, {
-      style: () => baseStyle,
+      style: (feat) => (feat.properties.is_saved ? styleSaved : styleNormal),
       onEachFeature: (feat, layer) => {
-        layer.bindPopup(buildPopup(feat.properties));
-        layer.on("mouseover", () => layer.setStyle(hoverStyle));
-        layer.on("mouseout", () => layer.setStyle(baseStyle));
+        const id = feat.properties.id;
+        const entry = parcelIndex.get(id) || {};
+        entry.poly = layer;
+        entry.props = feat.properties;
+        parcelIndex.set(id, entry);
+
+        layer.bindPopup(() => buildPopup(parcelIndex.get(id).props));
+        layer.on("mouseover", () => layer.setStyle(styleHover));
+        layer.on("mouseout", () => layer.setStyle(parcelIndex.get(id).props.is_saved ? styleSaved : styleNormal));
       }
     });
 
@@ -113,16 +129,61 @@
         p.assessed ? `Assessed $${Number(p.assessed).toLocaleString()}` : null
       ].filter(Boolean).join(" &middot; ");
 
+      const btnClass = p.is_saved
+        ? "bg-amber-500 text-slate-950 font-semibold"
+        : "bg-slate-800 text-slate-200 hover:bg-slate-700";
+
       return `
-        <div class="space-y-1.5 max-w-xs">
+        <div class="space-y-2 w-64">
           <div class="font-semibold text-slate-100">${esc(p.title)}</div>
           <div class="text-xs text-emerald-300">${meta}</div>
-          <div class="flex items-center gap-3 pt-1 text-xs">
-            <a href="${esc(p.url)}" target="_blank" class="text-sky-400 hover:underline font-medium">Listing / PDF</a>
-            <a href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank" class="text-emerald-400 hover:underline font-medium">Google Maps</a>
+          <div class="flex items-center justify-between gap-2 pt-1 text-xs">
+            <div class="flex items-center gap-3">
+              <a href="${esc(p.url)}" target="_blank" class="text-sky-400 hover:underline font-medium">Listing / PDF</a>
+              <a href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank" class="text-emerald-400 hover:underline font-medium">Google Maps</a>
+            </div>
+            <button type="button" onclick="toggleSave(${p.id})" class="${btnClass} px-2.5 py-1 rounded-md text-xs">
+              ${p.is_saved ? "★ Saved" : "☆ Save"}
+            </button>
+          </div>
+          <div class="pt-1 space-y-1.5">
+            <textarea id="note-${p.id}" rows="2" placeholder="Notes..." class="w-full bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-xs text-slate-100">${esc(p.notes)}</textarea>
+            <button type="button" onclick="saveNote(${p.id})" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-1 rounded-md text-xs font-medium">Save Note</button>
           </div>
         </div>
       `;
+    }
+
+    async function toggleSave(id) {
+      const entry = parcelIndex.get(id);
+      if (!entry) return;
+      const nextSaved = !entry.props.is_saved;
+      const res = await fetch(`/api/listings/${id}/watchlist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_saved: nextSaved })
+      });
+      if (!res.ok) return;
+      entry.props.is_saved = nextSaved;
+      if (entry.poly) entry.poly.setStyle(nextSaved ? styleSaved : styleNormal);
+      map.closePopup();
+    }
+
+    async function saveNote(id) {
+      const entry = parcelIndex.get(id);
+      const el = document.getElementById(`note-${id}`);
+      if (!entry || !el) return;
+      const notes = el.value;
+      const res = await fetch(`/api/listings/${id}/watchlist`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notes, is_saved: true })
+      });
+      if (!res.ok) return;
+      entry.props.notes = notes;
+      entry.props.is_saved = true;
+      if (entry.poly) entry.poly.setStyle(styleSaved);
+      map.closePopup();
     }
 
     async function loadParcels() {
@@ -131,11 +192,13 @@
       const q = document.getElementById("f-q").value.trim();
       const minAcres = document.getElementById("f-min-acres").value.trim();
       const maxBid = document.getElementById("f-max-bid").value.trim();
+      const saved = document.getElementById("f-saved").checked;
 
       if (county) params.set("county", county);
       if (q) params.set("q", q);
       if (minAcres) params.set("min_acres", minAcres);
       if (maxBid) params.set("max_bid", maxBid);
+      if (saved) params.set("saved", "1");
 
       const countEl = document.getElementById("parcel-count");
       countEl.textContent = "Loading...";
@@ -143,14 +206,16 @@
       const res = await fetch(`/api/parcels.geojson?${params.toString()}`);
       const geojson = await res.json();
 
+      parcelIndex.clear();
       clusters.clearLayers();
       boundaries.clearLayers();
       const bounds = [];
 
       for (const feat of geojson.features) {
         const p = feat.properties;
+        parcelIndex.set(p.id, { props: p, poly: null });
         bounds.push([p.lat, p.lon]);
-        clusters.addLayer(L.marker([p.lat, p.lon]).bindPopup(buildPopup(p)));
+        clusters.addLayer(L.marker([p.lat, p.lon]).bindPopup(() => buildPopup(parcelIndex.get(p.id).props)));
         if (feat.geometry && feat.geometry.type !== "Point") {
           boundaries.addData(feat);
         }
@@ -172,6 +237,7 @@
       document.getElementById("f-q").value = "";
       document.getElementById("f-min-acres").value = "";
       document.getElementById("f-max-bid").value = "";
+      document.getElementById("f-saved").checked = false;
       loadParcels();
     });
 
