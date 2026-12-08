@@ -76,6 +76,7 @@
         <input type="text" name="q" value="{{ query }}" placeholder="Search parcels..." class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-44" />
         <input type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-24" />
         <input type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-28" />
+        <input type="number" name="max_wetland" value="{{ max_wetland }}" min="0" max="100" step="5" placeholder="Max wet %" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-24" />
         <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 cursor-pointer">
           <input type="checkbox" name="public_land" value="1" {% if public_land %}checked{% endif %} class="accent-teal-400" />
           <span>Public / MFL</span>
@@ -93,7 +94,7 @@
           <span>Show Sold</span>
         </label>
         <button type="submit" class="bg-slate-800 hover:bg-slate-700 px-3.5 py-2 rounded-lg text-sm font-medium">Filter</button>
-        {% if query or max_bid or min_acres or saved_only or show_sold or hide_redemption or public_land or road_only %}
+        {% if query or max_bid or min_acres or max_wetland or saved_only or show_sold or hide_redemption or public_land or road_only %}
         <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county }}{% endif %}{% endif %}" class="bg-slate-900 border border-slate-700 hover:bg-slate-800 px-3 py-2 rounded-lg text-sm text-slate-300">Clear</a>
         {% endif %}
       </form>
@@ -152,7 +153,7 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800">
-          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked, is_redemption, redemption_deadline in listings %}
+          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked, is_redemption, redemption_deadline, wetland_pct, wetland_types in listings %}
           <tr class="hover:bg-slate-800/40 {{ 'opacity-60' if is_sold else '' }}">
             <td class="px-3 py-3 text-center">
               <button type="button" onclick="toggleRowSave(this, {{ id }})" data-saved="{{ '1' if is_saved else '0' }}" class="text-base {{ 'text-amber-400' if is_saved else 'text-slate-600 hover:text-amber-300' }}">
@@ -192,6 +193,11 @@
                 {% elif spatial_checked %}
                 <span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800">
                   No Road
+                </span>
+                {% endif %}
+                {% if wetland_pct is not none %}
+                <span title="{{ wetland_types|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded {% if wetland_pct == 0 %}bg-emerald-950 text-emerald-300 border border-emerald-800{% elif wetland_pct < 50 %}bg-amber-950 text-amber-300 border border-amber-800{% else %}bg-rose-950 text-rose-300 border border-rose-800{% endif %}">
+                  {{ '%.0f'|format(wetland_pct) }}% Wetland
                 </span>
                 {% endif %}
               </div>
