@@ -41,26 +41,39 @@ NO_FLOODPLAIN_EXPR = "(metadata ? 'in_floodplain' AND COALESCE((metadata->>'in_f
 RAW_LAND_EXPR = "COALESCE((metadata->>'has_improvements')::boolean, FALSE) = FALSE"
 BID_TO_FMV_EXPR = "NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric"
 DEAL_SCORE_EXPR = f"""
-    ROUND(
-        (
-            CASE
-                WHEN COALESCE((metadata->>'in_floodplain')::boolean, FALSE) = TRUE THEN 0
-                ELSE GREATEST(0, LEAST(30, (100 - COALESCE(NULLIF(metadata->>'wetland_pct', '')::numeric, 50)) * 0.30))
-            END
-            + CASE WHEN {PUBLIC_OR_MFL_EXPR} THEN 25 ELSE 0 END
-            + CASE WHEN {ROAD_FRONTAGE_EXPR} THEN 15 ELSE 0 END
-            + CASE
-                WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric IS NULL THEN 0
-                WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric <= 50 THEN 20
-                WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric <= 80 THEN 12
-                WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric <= 100 THEN 5
-                ELSE 0
-            END
-            + CASE WHEN COALESCE((metadata->>'has_improvements')::boolean, FALSE) = FALSE THEN 5 ELSE 0 END
-            + CASE WHEN COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric, 0) >= 2 THEN 5 ELSE 0 END
-        )::numeric,
-        0
-    )::int
+    GREATEST(
+        0,
+        LEAST(
+            100,
+            ROUND(
+                (
+                    CASE
+                        WHEN COALESCE((metadata->>'in_floodplain')::boolean, FALSE) = TRUE THEN 0
+                        ELSE GREATEST(0, LEAST(30, (100 - COALESCE(NULLIF(metadata->>'wetland_pct', '')::numeric, 50)) * 0.30))
+                    END
+                    + CASE WHEN {PUBLIC_OR_MFL_EXPR} THEN 25 ELSE 0 END
+                    + CASE WHEN {ROAD_FRONTAGE_EXPR} THEN 15 ELSE 0 END
+                    + CASE
+                        WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric IS NULL THEN 0
+                        WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric <= 50 THEN 15
+                        WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric <= 80 THEN 9
+                        WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric <= 100 THEN 4
+                        ELSE 0
+                    END
+                    + CASE
+                        WHEN COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric, 0) >= 10 THEN 10
+                        WHEN COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric, 0) >= 2 THEN 5
+                        ELSE 0
+                    END
+                    + CASE
+                        WHEN COALESCE((metadata->>'has_improvements')::boolean, FALSE) = TRUE THEN -10
+                        ELSE 5
+                    END
+                )::numeric,
+                0
+            )::int
+        )
+    )
 """
 
 SW_JS = """
