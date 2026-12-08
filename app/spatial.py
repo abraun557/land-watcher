@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 import json
 import os
@@ -162,6 +163,98 @@ def _calc_polygon_overlap(
         return False, None, []
 
 
+
+WI_PARCELS_V12_ENDPOINT = (
+    "https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/"
+    "Wisconsin_Statewide_Parcels_DB/FeatureServer/0/query"
+)
+
+PROP_CLASS_LABELS = {
+    "1": "Residential",
+    "2": "Commercial",
+    "3": "Manufacturing",
+    "4": "Agricultural",
+    "5": "Undeveloped / Swamp",
+    "5M": "Ag Forest",
+    "6": "Productive Forest",
+    "7": "Other",
+}
+
+
+def _to_float(val):
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_pin(title: str, meta: dict) -> str:
+    for key in ("pin", "parcel_id", "tax_parcel_id"):
+        raw = str(meta.get(key) or "").strip()
+        cleaned = re.sub(r"[^A-Za-z0-9]", "", raw)
+        if len(cleaned) >= 5:
+            return cleaned
+    m = re.search(r"\b(?:PIN|PARCEL(?:\s+ID)?)[:#\s]+([A-Za-z0-9\-\.]{5,})", title or "", re.I)
+    if m:
+        return re.sub(r"[^A-Za-z0-9]", "", m.group(1))
+    return ""
+
+
+def _lookup_v12_parcel(client: httpx.Client, county: str, title: str, meta: dict, lon: float, lat: float):
+    out_fields = (
+        "PARCELID,TAXPARCELID,CONAME,ESTFMKVALUE,LNDVALUE,IMPVALUE,"
+        "CNTASSDVALUE,NETPRPTA,PROPCLASS,AUXCLASS,GISACRES"
+    )
+    co = re.sub(r"[^A-Za-z\s]", "", (county or "")).strip().upper()
+    pin = _extract_pin(title, meta)
+    features = []
+
+    if co and pin:
+        where = f"CONAME = '{co}' AND (PARCELID LIKE '%{pin}%' OR TAXPARCELID LIKE '%{pin}%')"
+        try:
+            resp = client.get(
+                WI_PARCELS_V12_ENDPOINT,
+                params={
+                    "where": where,
+                    "outFields": out_fields,
+                    "returnGeometry": "true",
+                    "outSR": "4326",
+                    "f": "geojson",
+                },
+                timeout=15,
+            )
+            if resp.status_code == 200:
+                features = resp.json().get("features") or []
+        except Exception:
+            features = []
+
+    if not features and lon is not None and lat is not None:
+        try:
+            resp = client.get(
+                WI_PARCELS_V12_ENDPOINT,
+                params={
+                    "where": "1=1",
+                    "geometry": f"{lon},{lat}",
+                    "geometryType": "esriGeometryPoint",
+                    "inSR": "4326",
+                    "spatialRel": "esriSpatialRelIntersects",
+                    "outFields": out_fields,
+                    "returnGeometry": "true",
+                    "outSR": "4326",
+                    "f": "geojson",
+                },
+                timeout=15,
+            )
+            if resp.status_code == 200:
+                features = resp.json().get("features") or []
+        except Exception:
+            features = []
+
+    return features[0] if features else None
+
+
 def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
     checked = 0
     public_hits = 0
@@ -175,6 +268,13 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
             sql = """
                 SELECT
                     id,
+                    county,
+                    title,
+                    COALESCE(metadata, '{}'::jsonb),
+                    min_bid,
+                    (boundary IS NOT NULL) AS has_boundary,
+                    ST_X(ST_PointOnSurface(COALESCE(boundary, location::geometry))),
+                    ST_Y(ST_PointOnSurface(COALESCE(boundary, location::geometry))),
                     ST_AsGeoJSON(COALESCE(boundary, location::geometry)),
                     ST_XMin(ST_Expand(COALESCE(boundary, location::geometry), 0.0005)),
                     ST_YMin(ST_Expand(COALESCE(boundary, location::geometry), 0.0005)),
@@ -191,7 +291,61 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
             rows = cur.fetchall()
 
         with conn.cursor() as cur, httpx.Client(headers={"User-Agent": "LandWatcherBot/1.0"}) as client:
-            for lid, parcel_geojson, xmin, ymin, xmax, ymax in rows:
+            for lid, county, title, meta, min_bid, has_boundary, clon, clat, parcel_geojson, xmin, ymin, xmax, ymax in rows:
+                v12_patch = {"v12_checked": True}
+                v12_feat = _lookup_v12_parcel(client, county, title, meta or {}, clon, clat)
+                if v12_feat:
+                    props = v12_feat.get("properties") or {}
+                    est_fmv = _to_float(props.get("ESTFMKVALUE"))
+                    lnd_val = _to_float(props.get("LNDVALUE"))
+                    imp_val = _to_float(props.get("IMPVALUE"))
+                    assd_val = _to_float(props.get("CNTASSDVALUE"))
+                    net_tax = _to_float(props.get("NETPRPTA"))
+                    gis_acres = _to_float(props.get("GISACRES"))
+                    pclass = str(props.get("PROPCLASS") or "").strip()
+                    bid_val = _to_float(min_bid) or _to_float((meta or {}).get("min_bid"))
+                    fmv_ref = est_fmv or assd_val
+                    bid_to_fmv = round((bid_val / fmv_ref) * 100.0, 1) if (bid_val and fmv_ref and fmv_ref > 0) else None
+
+                    v12_patch.update({
+                        "v12_matched": True,
+                        "tax_parcel_id": str(props.get("TAXPARCELID") or props.get("PARCELID") or "").strip(),
+                        "est_fmv": est_fmv,
+                        "land_value": lnd_val,
+                        "improvement_value": imp_val,
+                        "assessed_value": assd_val,
+                        "annual_tax": net_tax,
+                        "gis_acres": round(gis_acres, 2) if gis_acres is not None else None,
+                        "prop_class": pclass,
+                        "prop_class_label": PROP_CLASS_LABELS.get(pclass, pclass),
+                        "has_improvements": bool(imp_val and imp_val > 0),
+                        "bid_to_fmv_pct": bid_to_fmv,
+                    })
+
+                    v12_geom = v12_feat.get("geometry")
+                    prec = str((meta or {}).get("geocode_precision") or "")
+                    if v12_geom and v12_geom.get("type") in ("Polygon", "MultiPolygon") and (not has_boundary or prec in ("plss_qq", "plss_q", "plss_sec", "county")):
+                        cur.execute(
+                            """
+                            UPDATE listings
+                            SET boundary = ST_Multi(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326))),
+                                location = ST_PointOnSurface(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326)))::geography,
+                                acreage = COALESCE(acreage, %s)
+                            WHERE id = %s
+                            RETURNING
+                                ST_AsGeoJSON(boundary),
+                                ST_XMin(ST_Expand(boundary, 0.0005)),
+                                ST_YMin(ST_Expand(boundary, 0.0005)),
+                                ST_XMax(ST_Expand(boundary, 0.0005)),
+                                ST_YMax(ST_Expand(boundary, 0.0005));
+                            """,
+                            (json.dumps(v12_geom), json.dumps(v12_geom), gis_acres, lid),
+                        )
+                        upgraded = cur.fetchone()
+                        if upgraded and upgraded[0]:
+                            parcel_geojson, xmin, ymin, xmax, ymax = upgraded
+                            v12_patch["geocode_precision"] = "v12_parcel_polygon"
+
                 bbox = (float(xmin), float(ymin), float(xmax), float(ymax))
                 borders_public = False
                 public_name = ""
@@ -259,6 +413,7 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     "floodplain_pct": floodplain_pct,
                     "flood_zones": flood_zones,
                     "spatial_checked_at": datetime.now(timezone.utc).isoformat(),
+                    **v12_patch,
                 }
                 cur.execute(
                     """
