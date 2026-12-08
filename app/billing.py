@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import datetime, timezone
 import psycopg
@@ -80,7 +81,8 @@ def handle_stripe_webhook(database_url: str, raw_body: bytes, sig_header: str | 
     if not STRIPE_SECRET_KEY or not STRIPE_WEBHOOK_SECRET:
         raise RuntimeError("Stripe webhook secret is not configured")
 
-    event = stripe.Webhook.construct_event(raw_body, sig_header, STRIPE_WEBHOOK_SECRET)
+    stripe.Webhook.construct_event(raw_body, sig_header, STRIPE_WEBHOOK_SECRET)
+    event = json.loads(raw_body)
     event_id = event["id"]
     event_type = event["type"]
     obj = event["data"]["object"]

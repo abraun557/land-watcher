@@ -299,6 +299,7 @@ async def stripe_webhook(request: Request):
         result = handle_stripe_webhook(DATABASE_URL, raw_body, sig_header)
         return JSONResponse(result)
     except Exception as exc:
+        import traceback; traceback.print_exc()
         return JSONResponse({"error": str(exc)}, status_code=400)
 
 
