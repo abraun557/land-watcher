@@ -1511,7 +1511,7 @@ def listing_detail_page(request: Request, listing_id: int):
     borders_mfl = bool(meta.get("borders_mfl"))
     has_road = bool(meta.get("has_road"))
     has_improvements = bool(meta.get("has_improvements"))
-    spatial_checked = bool(meta.get("spatial_checked"))
+    spatial_checked = bool(meta.get("spatial_checked_at") or meta.get("spatial_checked"))
 
     score_breakdown = []
     if spatial_checked:

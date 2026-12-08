@@ -170,7 +170,7 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
             COALESCE((l.metadata->>'in_floodplain')::boolean, FALSE),
             NULLIF(l.metadata->>'floodplain_pct', '')::numeric,
             COALESCE(l.metadata->'flood_zones', '[]'::jsonb),
-            CASE WHEN COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE THEN ({DEAL_SCORE_EXPR}) ELSE NULL END AS deal_score
+            CASE WHEN (NULLIF(l.metadata->>'spatial_checked_at', '') IS NOT NULL OR COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE) THEN ({DEAL_SCORE_EXPR}) ELSE NULL END AS deal_score
         FROM alert_rules r
         JOIN listings l
           ON (r.county IS NULL OR LOWER(r.county) = LOWER(l.county))
@@ -231,7 +231,7 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
          AND (
                r.min_deal_score IS NULL
                OR (
-                   COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE
+                   (NULLIF(l.metadata->>'spatial_checked_at', '') IS NOT NULL OR COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE)
                    AND ({DEAL_SCORE_EXPR}) >= r.min_deal_score
                )
              )
