@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Create Account - Land Watcher</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-6">
+  <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-8 space-y-6">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-4">
+      <a href="/" class="text-2xl font-bold tracking-tight text-emerald-400">Land Watcher</a>
+      <a href="/login" class="text-sm text-slate-400 hover:text-slate-200">Sign in</a>
+    </div>
+    <div>
+      <h1 class="text-xl font-semibold">Start tracking land auctions</h1>
+      <p class="text-sm text-slate-400 mt-1">Create a free account to browse parcels and save your watchlist, or upgrade to Pro.</p>
+    </div>
+    {% if error %}
+    <div class="bg-rose-950/80 border border-rose-800 text-rose-200 text-sm rounded-lg px-4 py-3">
+      {{ error }}
+    </div>
+    {% endif %}
+    <form method="post" action="/signup" class="space-y-4">
+      <div>
+        <label class="block text-xs uppercase tracking-wider text-slate-400 mb-1.5">Email</label>
+        <input type="email" name="email" value="{{ email or '' }}" required autofocus
+          class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500" />
+      </div>
+      <div>
+        <label class="block text-xs uppercase tracking-wider text-slate-400 mb-1.5">Password (8+ characters)</label>
+        <input type="password" name="password" minlength="8" required
+          class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500" />
+      </div>
+      <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2.5 rounded-lg text-sm transition">
+        Create Free Account
+      </button>
+    </form>
+  </div>
+</body>
+</html>

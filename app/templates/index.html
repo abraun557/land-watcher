@@ -30,6 +30,18 @@
           Export KML
         </a>
         {% endif %}
+                {% if current_user %}
+        <a href="/account" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-3.5 py-2 rounded-lg">
+          {{ current_user.email.split('@')[0] }} {% if is_pro %}<span class="text-emerald-400 text-xs font-semibold ml-1">PRO</span>{% endif %}
+        </a>
+        {% else %}
+        <a href="/login" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-3.5 py-2 rounded-lg">
+          Sign In
+        </a>
+        <a href="/signup" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-3.5 py-2 rounded-lg">
+          Sign Up
+        </a>
+        {% endif %}
         <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only or show_sold or hide_redemption or public_land or road_only %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% if show_sold %}&show_sold=1{% endif %}{% if hide_redemption %}&hide_redemption=1{% endif %}{% if public_land %}&public_land=1{% endif %}{% if road_only %}&road_only=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-3.5 py-2 rounded-lg">
           Map View
         </a>

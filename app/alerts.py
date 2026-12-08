@@ -193,7 +193,9 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
           ON d.rule_id = r.id
          AND d.listing_id = l.id
          AND d.alert_type = %s
+        LEFT JOIN users u ON u.id = r.user_id
         WHERE r.is_active = TRUE
+          AND (r.user_id IS NULL OR u.is_admin = TRUE OR u.plan = 'pro')
           AND r.trigger_type IN (%s, 'both')
           AND NOT {SOLD_EXPR}
           AND d.id IS NULL

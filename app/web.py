@@ -9,6 +9,19 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from app.alerts import dispatch_alerts, ensure_alert_rule_columns, send_test_alert
+from app.auth import (
+    ADMIN_EMAIL,
+    SESSION_COOKIE_NAME,
+    SESSION_MAX_AGE,
+    assign_orphan_records_to_user,
+    create_session_token,
+    ensure_saas_schema,
+    get_current_user,
+    hash_password,
+    user_is_pro,
+    verify_password,
+)
+from app.billing import STRIPE_PRO_ANNUAL_PRICE_ID, create_checkout_session, create_portal_session, handle_stripe_webhook
 from app.spatial import tag_parcels_spatial
 from app.tasks import geocode_wi_parcels, scrape_source
 
@@ -99,6 +112,20 @@ class WatchlistUpdate(BaseModel):
     notes: str | None = None
 
 
+def _saved_subquery(user: dict | None) -> tuple[str, list]:
+    if not user:
+        return "FALSE::boolean AS is_saved, ''::text AS notes", []
+    return (
+        "COALESCE(usp.listing_id IS NOT NULL, FALSE) AS is_saved, COALESCE(usp.notes, '') AS notes",
+        [user["id"]],
+    )
+
+def _saved_join(user: dict | None) -> tuple[str, list]:
+    if not user:
+        return "", []
+    return " LEFT JOIN user_saved_parcels usp ON usp.listing_id = listings.id AND usp.user_id = %s ", [user["id"]]
+
+
 def _parse_float(value: str) -> float | None:
     cleaned = value.strip().replace("$", "").replace(",", "")
     if not cleaned:
@@ -122,6 +149,157 @@ def _fmt_winning_bid(raw: str | None) -> str | None:
 def _run_spatial_and_alerts() -> None:
     tag_parcels_spatial(limit=500)
     dispatch_alerts()
+
+
+@app.get("/login")
+def login_page(request: Request):
+    user = get_current_user(request)
+    if user:
+        return RedirectResponse(url="/", status_code=303)
+    return templates.TemplateResponse(request, "login.html", {"error": None, "email": ""})
+
+
+@app.post("/login")
+def login_submit(request: Request, email: str = Form(...), password: str = Form(...)):
+    norm_email = email.strip().lower()
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            ensure_saas_schema(cur)
+            cur.execute("SELECT id, password_hash, is_admin FROM users WHERE LOWER(email) = %s;", (norm_email,))
+            row = cur.fetchone()
+            if not row or not verify_password(password, row[1]):
+                conn.commit()
+                return templates.TemplateResponse(
+                    request, "login.html", {"error": "Invalid email or password.", "email": email}, status_code=401
+                )
+            uid, _, is_admin = row
+            if ADMIN_EMAIL and norm_email == ADMIN_EMAIL and not is_admin:
+                cur.execute("UPDATE users SET is_admin = TRUE, plan = 'pro' WHERE id = %s;", (uid,))
+            assign_orphan_records_to_user(cur, uid)
+        conn.commit()
+    resp = RedirectResponse(url="/", status_code=303)
+    resp.set_cookie(
+        SESSION_COOKIE_NAME,
+        create_session_token(uid),
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+    )
+    return resp
+
+
+@app.get("/signup")
+def signup_page(request: Request):
+    user = get_current_user(request)
+    if user:
+        return RedirectResponse(url="/", status_code=303)
+    return templates.TemplateResponse(request, "signup.html", {"error": None, "email": ""})
+
+
+@app.post("/signup")
+def signup_submit(request: Request, email: str = Form(...), password: str = Form(...)):
+    norm_email = email.strip().lower()
+    if len(password) < 8:
+        return templates.TemplateResponse(
+            request, "signup.html", {"error": "Password must be at least 8 characters.", "email": email}, status_code=400
+        )
+    pw_hash = hash_password(password)
+    is_admin = bool(ADMIN_EMAIL and norm_email == ADMIN_EMAIL)
+    plan = "pro" if is_admin else "free"
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            ensure_saas_schema(cur)
+            cur.execute("SELECT id FROM users WHERE LOWER(email) = %s;", (norm_email,))
+            if cur.fetchone():
+                conn.commit()
+                return templates.TemplateResponse(
+                    request, "signup.html", {"error": "An account with that email already exists.", "email": email}, status_code=400
+                )
+            cur.execute("SELECT COUNT(*) FROM users;")
+            total_users = cur.fetchone()[0]
+            cur.execute(
+                """
+                INSERT INTO users (email, password_hash, plan, is_admin)
+                VALUES (%s, %s, %s, %s)
+                RETURNING id;
+                """,
+                (norm_email, pw_hash, plan, is_admin),
+            )
+            uid = cur.fetchone()[0]
+            if is_admin or total_users == 0:
+                assign_orphan_records_to_user(cur, uid)
+        conn.commit()
+    resp = RedirectResponse(url="/", status_code=303)
+    resp.set_cookie(
+        SESSION_COOKIE_NAME,
+        create_session_token(uid),
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        samesite="lax",
+    )
+    return resp
+
+
+@app.post("/logout")
+def logout_submit():
+    resp = RedirectResponse(url="/login", status_code=303)
+    resp.delete_cookie(SESSION_COOKIE_NAME)
+    return resp
+
+
+@app.get("/account")
+def account_page(request: Request, checkout: str = "", billing_error: str = ""):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "account.html",
+        {
+            "user": user,
+            "is_pro": user_is_pro(user),
+            "checkout_status": checkout,
+            "billing_error": billing_error,
+            "has_annual_price": bool(STRIPE_PRO_ANNUAL_PRICE_ID),
+        },
+    )
+
+
+@app.post("/billing/checkout")
+def billing_checkout(request: Request, interval: str = Form("monthly")):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    try:
+        base_url = str(request.base_url).rstrip("/")
+        url = create_checkout_session(DATABASE_URL, user, base_url, interval=interval)
+        return RedirectResponse(url=url, status_code=303)
+    except Exception as exc:
+        return RedirectResponse(url=f"/account?billing_error={exc}", status_code=303)
+
+
+@app.post("/billing/portal")
+def billing_portal(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    try:
+        base_url = str(request.base_url).rstrip("/")
+        url = create_portal_session(user, base_url)
+        return RedirectResponse(url=url, status_code=303)
+    except Exception as exc:
+        return RedirectResponse(url=f"/account?billing_error={exc}", status_code=303)
+
+
+@app.post("/webhooks/stripe")
+async def stripe_webhook(request: Request):
+    raw_body = await request.body()
+    sig_header = request.headers.get("stripe-signature")
+    try:
+        result = handle_stripe_webhook(DATABASE_URL, raw_body, sig_header)
+        return JSONResponse(result)
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
 
 @app.get("/sw.js")
@@ -184,7 +362,12 @@ def dashboard(
 
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
+            ensure_saas_schema(cur)
             ensure_alert_rule_columns(cur)
+            current_user = get_current_user(request, cur=cur)
+            is_pro = user_is_pro(current_user)
+            saved_sel, saved_sel_params = _saved_subquery(current_user)
+            saved_join_sql, saved_join_params = _saved_join(current_user)
 
             if view_mode == "states":
                 sql = (
@@ -252,7 +435,7 @@ def dashboard(
                     f"{DEAL_SCORE_EXPR} AS deal_score "
                     "FROM listings WHERE 1=1"
                 )
-                params = []
+                params = [*saved_sel_params, *saved_join_params]
                 if state:
                     sql += " AND state = %s"
                     params.append(state)
@@ -269,7 +452,7 @@ def dashboard(
                     sql += f" AND {acre_expr} >= %s"
                     params.append(min_acres_val)
                 if saved_only:
-                    sql += " AND is_saved = TRUE"
+                    sql += " AND usp.listing_id IS NOT NULL" if current_user else " AND FALSE"
                 if public_land_only:
                     sql += f" AND {PUBLIC_OR_MFL_EXPR}"
                 if road_frontage_only:
@@ -288,30 +471,35 @@ def dashboard(
                     sql += f" AND NOT {SOLD_EXPR}"
                 if hide_redemption_only:
                     sql += f" AND NOT {REDEMPTION_EXPR}"
+                saved_ord = "COALESCE(usp.listing_id IS NOT NULL, FALSE) DESC, " if current_user else ""
                 if sort_mode == "bid_asc":
-                    order_clause = f"is_saved DESC, is_sold ASC, is_redemption ASC, {bid_expr} ASC NULLS LAST, deal_score DESC, id DESC"
+                    order_clause = f"{saved_ord}is_sold ASC, is_redemption ASC, {bid_expr} ASC NULLS LAST, deal_score DESC, id DESC"
                 elif sort_mode == "closing":
-                    order_clause = "is_saved DESC, is_sold ASC, is_redemption ASC, closing_at ASC NULLS LAST, deal_score DESC, id DESC"
+                    order_clause = f"{saved_ord}is_sold ASC, is_redemption ASC, closing_at ASC NULLS LAST, deal_score DESC, id DESC"
                 elif sort_mode == "discount":
-                    order_clause = f"is_saved DESC, is_sold ASC, is_redemption ASC, {BID_TO_FMV_EXPR} ASC NULLS LAST, deal_score DESC, id DESC"
+                    order_clause = f"{saved_ord}is_sold ASC, is_redemption ASC, {BID_TO_FMV_EXPR} ASC NULLS LAST, deal_score DESC, id DESC"
                 else:
-                    order_clause = "is_saved DESC, is_sold ASC, is_redemption ASC, deal_score DESC, closing_at ASC NULLS LAST, id DESC"
+                    order_clause = f"{saved_ord}is_sold ASC, is_redemption ASC, deal_score DESC, closing_at ASC NULLS LAST, id DESC"
                 sql += f" ORDER BY {order_clause} LIMIT 200;"
                 cur.execute(sql, params)
                 for row in cur.fetchall():
                     listings.append((*row[:15], _fmt_winning_bid(row[15]), *row[16:]))
 
-            cur.execute(
-                """
-                SELECT
-                    id, name, state, county, max_bid, channel, target, trigger_type, min_acreage,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct
-                FROM alert_rules
-                WHERE is_active = TRUE
-                ORDER BY id DESC;
-                """
-            )
-            rules = cur.fetchall()
+            if current_user:
+                cur.execute(
+                    """
+                    SELECT
+                        id, name, state, county, max_bid, channel, target, trigger_type, min_acreage,
+                        require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct
+                    FROM alert_rules
+                    WHERE is_active = TRUE AND user_id = %s
+                    ORDER BY id DESC;
+                    """,
+                    (current_user["id"],),
+                )
+                rules = cur.fetchall()
+            else:
+                rules = []
         conn.commit()
 
     return templates.TemplateResponse(
@@ -334,6 +522,8 @@ def dashboard(
             "raw_only": raw_land_only,
             "max_fmv_pct": max_fmv_pct,
             "sort": sort_mode,
+            "current_user": current_user,
+            "is_pro": is_pro,
             "states_summary": states_summary,
             "counties_summary": counties_summary,
             "listings": listings,
@@ -701,29 +891,46 @@ def parcels_geojson(
 
 
 @app.post("/api/listings/{listing_id}/watchlist")
-def update_watchlist(listing_id: int, payload: WatchlistUpdate):
+def update_watchlist(request: Request, listing_id: int, payload: WatchlistUpdate):
+    user = get_current_user(request)
+    if not user:
+        return JSONResponse({"ok": False, "error": "Sign in required to save parcels."}, status_code=401)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE listings
-                SET
-                    is_saved = COALESCE(%s, is_saved),
-                    notes = COALESCE(%s, notes)
-                WHERE id = %s
-                RETURNING is_saved, notes;
-                """,
-                (payload.is_saved, payload.notes, listing_id),
-            )
-            row = cur.fetchone()
+            ensure_saas_schema(cur)
+            cur.execute("SELECT id FROM listings WHERE id = %s;", (listing_id,))
+            if not cur.fetchone():
+                return JSONResponse({"ok": False}, status_code=404)
+            cur.execute("SELECT notes FROM user_saved_parcels WHERE user_id = %s AND listing_id = %s;", (user["id"], listing_id))
+            existing = cur.fetchone()
+            cur_notes = existing[0] if existing else ""
+            next_notes = payload.notes if payload.notes is not None else cur_notes
+            if payload.is_saved is False:
+                cur.execute("DELETE FROM user_saved_parcels WHERE user_id = %s AND listing_id = %s;", (user["id"], listing_id))
+                saved_val, notes_val = False, next_notes
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO user_saved_parcels (user_id, listing_id, notes)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (user_id, listing_id) DO UPDATE SET notes = EXCLUDED.notes
+                    RETURNING notes;
+                    """,
+                    (user["id"], listing_id, next_notes),
+                )
+                notes_val = cur.fetchone()[0]
+                saved_val = True
         conn.commit()
-    if not row:
-        return JSONResponse({"ok": False}, status_code=404)
-    return JSONResponse({"ok": True, "is_saved": bool(row[0]), "notes": row[1] or ""})
+    return JSONResponse({"ok": True, "is_saved": saved_val, "notes": notes_val or ""})
 
 
 @app.get("/api/watchlist.csv")
-def export_watchlist_csv():
+def export_watchlist_csv(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    if not user_is_pro(user):
+        return RedirectResponse(url="/account?billing_error=Pro+plan+required+for+CSV+export", status_code=303)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -818,7 +1025,12 @@ def export_watchlist_csv():
 
 
 @app.get("/api/watchlist.kml")
-def export_watchlist_kml():
+def export_watchlist_kml(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    if not user_is_pro(user):
+        return RedirectResponse(url="/account?billing_error=Pro+plan+required+for+KML+export", status_code=303)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -844,10 +1056,12 @@ def export_watchlist_kml():
                     COALESCE(metadata->>'prop_class_label', ''),
                     ST_AsKML(COALESCE(boundary, location::geometry))
                 FROM listings
-                WHERE is_saved = TRUE
+                JOIN user_saved_parcels usp ON usp.listing_id = listings.id
+                WHERE usp.user_id = %s
                   AND COALESCE(boundary, location::geometry) IS NOT NULL
                 ORDER BY county ASC, id DESC;
-                """
+                """,
+                (user["id"],),
             )
             rows = cur.fetchall()
 
@@ -949,6 +1163,7 @@ def trigger_spatial_tag(background_tasks: BackgroundTasks):
 
 @app.post("/alerts")
 def create_alert(
+    request: Request,
     name: str = Form(...),
     county: str = Form(""),
     max_bid: str = Form(""),
@@ -968,20 +1183,27 @@ def create_alert(
 ):
     max_bid_val = _parse_float(max_bid)
     min_acreage_val = _parse_float(min_acreage)
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    if not user_is_pro(user):
+        return RedirectResponse(url="/account?billing_error=Pro+plan+required+to+create+automated+alerts", status_code=303)
     max_wetland_val = _parse_float(max_wetland_pct)
     max_fmv_pct_rule_val = _parse_float(max_bid_to_fmv_pct)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
+            ensure_saas_schema(cur)
             ensure_alert_rule_columns(cur)
             cur.execute(
                 """
                 INSERT INTO alert_rules (
-                    name, state, county, max_bid, min_acreage, trigger_type, channel, target,
+                    user_id, name, state, county, max_bid, min_acreage, trigger_type, channel, target,
                     require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct
                 )
-                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, %s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
+                    user["id"],
                     name.strip(),
                     county.strip() or None,
                     max_bid_val,
@@ -1015,9 +1237,15 @@ def test_alert(rule_id: int):
 
 
 @app.post("/alerts/{rule_id}/delete")
-def delete_alert(rule_id: int):
+def delete_alert(request: Request, rule_id: int):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
-            cur.execute("DELETE FROM alert_rules WHERE id = %s;", (rule_id,))
+            if user.get("is_admin"):
+                cur.execute("DELETE FROM alert_rules WHERE id = %s;", (rule_id,))
+            else:
+                cur.execute("DELETE FROM alert_rules WHERE id = %s AND user_id = %s;", (rule_id, user["id"]))
         conn.commit()
     return RedirectResponse(url="/", status_code=303)

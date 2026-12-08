@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Account &amp; Billing - Land Watcher</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-6">
+  <div class="max-w-4xl mx-auto space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <a href="/" class="text-2xl font-bold tracking-tight hover:text-emerald-400">Land Watcher</a>
+      <div class="flex items-center gap-3">
+        <a href="/" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-3.5 py-2 rounded-lg">Dashboard</a>
+        <form method="post" action="/logout">
+          <button type="submit" class="bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-sm font-medium px-3.5 py-2 rounded-lg">
+            Sign Out
+          </button>
+        </form>
+      </div>
+    </div>
+
+    {% if checkout_status == 'success' %}
+    <div class="bg-emerald-950/80 border border-emerald-700 text-emerald-200 text-sm rounded-xl px-4 py-3">
+      Checkout complete! Your Pro features are active.
+    </div>
+    {% elif checkout_status == 'cancel' %}
+    <div class="bg-amber-950/80 border border-amber-700 text-amber-200 text-sm rounded-xl px-4 py-3">
+      Checkout canceled. Your account remains on the Free tier.
+    </div>
+    {% endif %}
+
+    {% if billing_error %}
+    <div class="bg-rose-950/80 border border-rose-800 text-rose-200 text-sm rounded-xl px-4 py-3">
+      {{ billing_error }}
+    </div>
+    {% endif %}
+
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="text-xs uppercase tracking-wider text-slate-400">Signed in as</div>
+        <div class="text-lg font-semibold mt-0.5">{{ user.email }}</div>
+        <div class="text-sm text-slate-400 mt-1">
+          Current Plan:
+          {% if is_pro %}
+          <span class="inline-block ml-1 px-2.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700 font-semibold">PRO</span>
+          {% else %}
+          <span class="inline-block ml-1 px-2.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-semibold">FREE</span>
+          {% endif %}
+          {% if user.subscription_status %}
+          <span class="text-xs text-slate-500 ml-2">({{ user.subscription_status }})</span>
+          {% endif %}
+        </div>
+      </div>
+
+      {% if user.stripe_customer_id %}
+      <form method="post" action="/billing/portal">
+        <button type="submit" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-sm font-medium px-4 py-2.5 rounded-lg">
+          Manage Subscription in Stripe
+        </button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="grid md:grid-cols-2 gap-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold">Free Plan</h2>
+          <span class="text-2xl font-bold">$0</span>
+        </div>
+        <ul class="space-y-2 text-sm text-slate-300">
+          <li>✓ Browse active county tax-deed &amp; auction listings</li>
+          <li>✓ Basic search, county, acreage, and max bid filters</li>
+          <li>✓ Personal saved watchlist &amp; private parcel notes</li>
+          <li class="text-slate-500">✕ Deal Score (0–100) sorting &amp; V12 FMV / Raw Land filters</li>
+          <li class="text-slate-500">✕ CSV &amp; Google Earth KML parcel exports</li>
+          <li class="text-slate-500">✕ Automated Email / SMS / Push deal alerts</li>
+        </ul>
+      </div>
+
+      <div class="bg-slate-900 border border-emerald-700/80 rounded-2xl p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold text-emerald-300">Pro Plan</h2>
+          <span class="text-2xl font-bold">Full Intelligence</span>
+        </div>
+        <ul class="space-y-2 text-sm text-slate-200">
+          <li>✓ 6-layer GIS: NWI wetlands, FEMA floodplains, public/MFL &amp; road frontage</li>
+          <li>✓ V12 tax parcel valuation, estimated FMV, bid-to-FMV % &amp; improvements</li>
+          <li>✓ Deal Score (0–100) ranking + Raw Land Only &amp; Max FMV % filters</li>
+          <li>✓ One-click CSV &amp; KML boundary exports</li>
+          <li>✓ Custom automated Email, SMS, ntfy &amp; Web Push alerts</li>
+        </ul>
+
+        {% if not is_pro %}
+        <div class="pt-2 flex flex-wrap gap-3">
+          <form method="post" action="/billing/checkout">
+            <input type="hidden" name="interval" value="monthly" />
+            <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2.5 rounded-lg">
+              Upgrade Monthly
+            </button>
+          </form>
+          {% if has_annual_price %}
+          <form method="post" action="/billing/checkout">
+            <input type="hidden" name="interval" value="annual" />
+            <button type="submit" class="bg-teal-700 hover:bg-teal-600 text-white text-sm font-medium px-4 py-2.5 rounded-lg">
+              Upgrade Annual
+            </button>
+          </form>
+          {% endif %}
+        </div>
+        {% else %}
+        <div class="pt-2 text-xs text-emerald-300 font-medium">
+          Your account has full Pro access enabled.
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</body>
+</html>
