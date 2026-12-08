@@ -45,7 +45,7 @@
           <span class="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">{{ p.county }}, {{ p.state }}</span>
           <span class="text-xs px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">{{ p.platform_name }}</span>
           {% if p.parcel_id %}
-          <span class="text-xs font-mono px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">PIN {{ p.parcel_id }}</span>
+          <button type="button" onclick="copyPin(this, '{{ p.parcel_id }}')" class="text-xs font-mono px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 cursor-pointer">PIN {{ p.parcel_id }}</button>
           {% endif %}
           {% if p.is_sold %}
           <span class="text-xs font-semibold uppercase px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">Sold{% if p.winning_bid %} {{ p.winning_bid }}{% endif %}</span>
@@ -114,6 +114,9 @@
               <a href="https://www.google.com/maps/search/?api=1&query={{ p.lat }},{{ p.lon }}" target="_blank" rel="noopener" class="text-teal-400 hover:text-teal-300">Google Maps ↗</a>
               <a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={{ p.lat }},{{ p.lon }}" target="_blank" rel="noopener" class="text-teal-400 hover:text-teal-300">Street View ↗</a>
               <a href="/map?lat={{ p.lat }}&lon={{ p.lon }}&zoom=15" class="text-teal-400 hover:text-teal-300">Full Map ↗</a>
+              {% for link in p.portal_links %}
+              <a href="{{ link.url }}" target="_blank" rel="noopener" class="text-emerald-400 hover:text-emerald-300 font-medium">{{ link.label }} ↗</a>
+              {% endfor %}
             </div>
           </div>
           {% endif %}
@@ -247,6 +250,13 @@
         map.setView([lat, lon], 15);
         L.marker([lat, lon]).addTo(map);
       }
+    }
+
+    function copyPin(btn, pin) {
+      navigator.clipboard.writeText(pin);
+      const orig = btn.textContent;
+      btn.textContent = 'Copied ' + pin;
+      setTimeout(() => { btn.textContent = orig; }, 1500);
     }
 
     async function toggleSave() {

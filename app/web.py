@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse,
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from app.alerts import dispatch_alerts, ensure_alert_rule_columns, send_test_alert
+from app.county_portals import get_portal_links
 from app.auth import (
     ADMIN_EMAIL,
     SESSION_COOKIE_NAME,
@@ -1583,6 +1584,7 @@ def listing_detail_page(request: Request, listing_id: int):
         "prop_class_label": meta.get("prop_class_label"),
         "score_breakdown": score_breakdown,
         "extra_meta": extra_meta,
+        "portal_links": get_portal_links(row[2], row[4], row[11], row[12]),
     }
 
     return templates.TemplateResponse(
