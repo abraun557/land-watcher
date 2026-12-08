@@ -269,11 +269,12 @@
             <input type="checkbox" name="include_redemption" value="1" class="accent-purple-400" />
             <span>Include Redemption</span>
           </label>
+          <input type="number" name="max_wetland_pct" min="0" max="100" step="5" placeholder="Max wet %" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs w-28" />
         </div>
       </form>
 
       <div class="space-y-2">
-        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption in rules %}
+        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption, r_max_wetland in rules %}
         <div class="flex items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-sm">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <span class="font-medium">{{ r_name }}</span>
@@ -283,6 +284,9 @@
             {% endif %}
             {% if r_max_bid is not none %}
             <span class="text-xs bg-sky-950 text-sky-300 px-2 py-0.5 rounded">&le; ${{ '{:,.0f}'.format(r_max_bid) }}</span>
+            {% endif %}
+            {% if r_max_wetland is not none %}
+            <span class="text-xs bg-amber-950 text-amber-300 px-2 py-0.5 rounded">&le; {{ '{:g}'.format(r_max_wetland) }}% wet</span>
             {% endif %}
             {% if r_public %}
             <span class="text-xs bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded">Public Land</span>

@@ -237,7 +237,7 @@ def dashboard(
                 """
                 SELECT
                     id, name, state, county, max_bid, channel, target, trigger_type, min_acreage,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption
+                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct
                 FROM alert_rules
                 WHERE is_active = TRUE
                 ORDER BY id DESC;
@@ -808,9 +808,11 @@ def create_alert(
     require_mfl: str = Form(""),
     require_road_frontage: str = Form(""),
     include_redemption: str = Form(""),
+    max_wetland_pct: str = Form(""),
 ):
     max_bid_val = _parse_float(max_bid)
     min_acreage_val = _parse_float(min_acreage)
+    max_wetland_val = _parse_float(max_wetland_pct)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
             ensure_alert_rule_columns(cur)
@@ -818,9 +820,9 @@ def create_alert(
                 """
                 INSERT INTO alert_rules (
                     name, state, county, max_bid, min_acreage, trigger_type, channel, target,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption
+                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct
                 )
-                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     name.strip(),
@@ -834,6 +836,7 @@ def create_alert(
                     require_mfl == "1",
                     require_road_frontage == "1",
                     include_redemption == "1",
+                    max_wetland_val,
                 ),
             )
         conn.commit()
