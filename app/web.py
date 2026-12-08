@@ -659,6 +659,9 @@ def export_watchlist_csv():
                     COALESCE(metadata->>'borders_mfl', ''),
                     COALESCE(metadata->>'has_road_frontage', ''),
                     COALESCE(metadata->>'road_name', ''),
+                    COALESCE(metadata->>'wetland_pct', ''),
+                    COALESCE(metadata->>'in_floodplain', ''),
+                    COALESCE(metadata->>'floodplain_pct', ''),
                     COALESCE(metadata->>'catalog_url', url, ''),
                     COALESCE(notes, '')
                 FROM listings
@@ -685,6 +688,9 @@ def export_watchlist_csv():
         "MFL Open",
         "Road Frontage",
         "Road Name",
+        "Wetland %",
+        "In Floodplain",
+        "Floodplain %",
         "Google Maps",
         "Listing URL",
         "Notes",
