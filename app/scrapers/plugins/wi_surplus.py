@@ -17,7 +17,7 @@ ACRES_RE = re.compile(
     re.IGNORECASE,
 )
 LOT_RE = re.compile(r"Lot\s*[-#:]?\s*([A-Za-z0-9_-]+)", re.IGNORECASE)
-PARCEL_RE = re.compile(r"Parcel\s*(?:ID|#|No\.?|Number)?\s*[:#]?\s*([A-Za-z0-9.-]+)", re.IGNORECASE)
+PARCEL_RE = re.compile(r"Parcel\s*(?:(?:ID|#|No\.?|Number)\s*[:#]?|[:#])\s*([A-Za-z0-9.-]*\d[A-Za-z0-9.-]*\d[A-Za-z0-9.-]*\d[A-Za-z0-9.-]*)", re.IGNORECASE)
 
 
 def _extract_card_text(link) -> str:
