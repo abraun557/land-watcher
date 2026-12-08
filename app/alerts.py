@@ -31,7 +31,8 @@ def ensure_alert_rule_columns(cur) -> None:
             ADD COLUMN IF NOT EXISTS require_mfl BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS require_road_frontage BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS include_redemption BOOLEAN NOT NULL DEFAULT FALSE,
-            ADD COLUMN IF NOT EXISTS max_wetland_pct NUMERIC;
+            ADD COLUMN IF NOT EXISTS max_wetland_pct NUMERIC,
+            ADD COLUMN IF NOT EXISTS exclude_floodplain BOOLEAN NOT NULL DEFAULT FALSE;
         """
     )
 
@@ -124,7 +125,10 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
             COALESCE((l.metadata->>'borders_mfl')::boolean, FALSE),
             COALESCE((l.metadata->>'has_road_frontage')::boolean, FALSE),
             COALESCE(l.metadata->>'road_name', ''),
-            NULLIF(l.metadata->>'wetland_pct', '')::numeric
+            NULLIF(l.metadata->>'wetland_pct', '')::numeric,
+            COALESCE((l.metadata->>'in_floodplain')::boolean, FALSE),
+            NULLIF(l.metadata->>'floodplain_pct', '')::numeric,
+            COALESCE(l.metadata->'flood_zones', '[]'::jsonb)
         FROM alert_rules r
         JOIN listings l
           ON (r.county IS NULL OR LOWER(r.county) = LOWER(l.county))
@@ -159,6 +163,13 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
                    AND (l.metadata->>'wetland_pct')::numeric <= r.max_wetland_pct
                )
              )
+         AND (
+               NOT COALESCE(r.exclude_floodplain, FALSE)
+               OR (
+                   l.metadata ? 'in_floodplain'
+                   AND COALESCE((l.metadata->>'in_floodplain')::boolean, FALSE) = FALSE
+               )
+             )
         LEFT JOIN alert_deliveries d
           ON d.rule_id = r.id
          AND d.listing_id = l.id
@@ -175,7 +186,7 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
 
     for (
         rule_id, rule_name, channel, target, listing_id, county, title, url,
-        bid, acres, closing_at, borders_public, public_name, borders_mfl, has_road, road_name, wetland_pct
+        bid, acres, closing_at, borders_public, public_name, borders_mfl, has_road, road_name, wetland_pct, in_floodplain, floodplain_pct, flood_zones
     ) in matches:
         close_str = closing_at.strftime("Ends %b %d, %I:%M %p") if closing_at else None
         spatial_tags = []
@@ -187,6 +198,10 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
             spatial_tags.append(f"Road: {road_name}" if road_name else "Road Frontage")
         if wetland_pct is not None:
             spatial_tags.append(f"{round(float(wetland_pct))}% Wetland")
+        if in_floodplain:
+            zones = f" ({", ".join(flood_zones)})" if flood_zones else ""
+            fp_pct = f" {round(float(floodplain_pct))}%" if floodplain_pct is not None else ""
+            spatial_tags.append(f"Floodplain{fp_pct}{zones}")
 
         details = " | ".join(
             part for part in (f"{county} County", acres, bid, close_str, *spatial_tags) if part

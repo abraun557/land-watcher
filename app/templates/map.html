@@ -45,6 +45,10 @@
         <span>Road</span>
       </label>
       <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
+        <input id="f-no-flood" type="checkbox" {% if no_floodplain %}checked{% endif %} class="accent-cyan-400" />
+        <span>No Flood</span>
+      </label>
+      <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
         <input id="f-saved" type="checkbox" {% if saved_only %}checked{% endif %} class="accent-amber-400" />
         <span>Saved</span>
       </label>
@@ -245,6 +249,11 @@
         const wTip = (p.wetland_types && p.wetland_types.length) ? ` title="${esc(p.wetland_types.join(", "))}"` : "";
         badges.push(`<span${wTip} class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded border ${wCls}">${Math.round(p.wetland_pct)}% Wetland</span>`);
       }
+      if (p.in_floodplain) {
+        const fTip = (p.flood_zones && p.flood_zones.length) ? ` title="FEMA Zone: ${esc(p.flood_zones.join(", "))}"` : "";
+        const fPct = (p.floodplain_pct !== null && p.floodplain_pct !== undefined) ? ` ${Math.round(p.floodplain_pct)}%` : "";
+        badges.push(`<span${fTip} class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800">Floodplain${fPct}</span>`);
+      }
 
       const btnClass = p.is_saved
         ? "bg-amber-500 text-slate-950 font-semibold"
@@ -314,6 +323,7 @@
       const maxWetland = document.getElementById("f-max-wetland").value.trim();
       const publicLand = document.getElementById("f-public").checked;
       const roadOnly = document.getElementById("f-road").checked;
+      const noFlood = document.getElementById("f-no-flood").checked;
       const saved = document.getElementById("f-saved").checked;
       const hideRedemption = document.getElementById("f-hide-redemption").checked;
       const showSold = document.getElementById("f-show-sold").checked;
@@ -326,6 +336,7 @@
       if (maxWetland) params.set("max_wetland", maxWetland);
       if (publicLand) params.set("public_land", "1");
       if (roadOnly) params.set("road_only", "1");
+      if (noFlood) params.set("no_floodplain", "1");
       if (saved) params.set("saved", "1");
       if (hideRedemption) params.set("hide_redemption", "1");
       if (showSold) params.set("show_sold", "1");

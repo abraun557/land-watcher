@@ -37,6 +37,7 @@ PUBLIC_OR_MFL_EXPR = (
 
 ROAD_FRONTAGE_EXPR = "COALESCE((metadata->>'has_road_frontage')::boolean, FALSE)"
 WETLAND_PCT_EXPR = "NULLIF(metadata->>'wetland_pct', '')::numeric"
+NO_FLOODPLAIN_EXPR = "(metadata ? 'in_floodplain' AND COALESCE((metadata->>'in_floodplain')::boolean, FALSE) = FALSE)"
 
 SW_JS = """
 self.addEventListener('push', event => {
@@ -105,6 +106,7 @@ def dashboard(
     public_land: str = "",
     road_only: str = "",
     max_wetland: str = "",
+    no_floodplain: str = "",
     test: str = "",
     spatial: str = "",
 ):
@@ -119,11 +121,12 @@ def dashboard(
     max_bid_val = _parse_float(max_bid)
     min_acres_val = _parse_float(min_acres)
     max_wetland_val = _parse_float(max_wetland)
+    no_floodplain_only = no_floodplain.strip() == "1"
 
     bid_expr = "COALESCE(min_bid, NULLIF(metadata->>'min_bid', '')::numeric)"
     acre_expr = "COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric)"
 
-    if saved_only or public_land_only or road_frontage_only or max_wetland_val is not None or q or (state and county):
+    if saved_only or public_land_only or road_frontage_only or max_wetland_val is not None or no_floodplain_only or q or (state and county):
         view_mode = "parcels"
     elif state:
         view_mode = "counties"
@@ -196,7 +199,10 @@ def dashboard(
                     f"{REDEMPTION_EXPR} AS is_redemption, "
                     "COALESCE(metadata->>'redemption_deadline', ''), "
                     f"{WETLAND_PCT_EXPR}, "
-                    "COALESCE(metadata->'wetland_types', '[]'::jsonb) "
+                    "COALESCE(metadata->'wetland_types', '[]'::jsonb), "
+                    "COALESCE((metadata->>'in_floodplain')::boolean, FALSE), "
+                    "NULLIF(metadata->>'floodplain_pct', '')::numeric, "
+                    "COALESCE(metadata->'flood_zones', '[]'::jsonb) "
                     "FROM listings WHERE 1=1"
                 )
                 params = []
@@ -224,6 +230,8 @@ def dashboard(
                 if max_wetland_val is not None:
                     sql += f" AND {WETLAND_PCT_EXPR} IS NOT NULL AND {WETLAND_PCT_EXPR} <= %s"
                     params.append(max_wetland_val)
+                if no_floodplain_only:
+                    sql += f" AND {NO_FLOODPLAIN_EXPR}"
                 if not show_sold_only:
                     sql += f" AND NOT {SOLD_EXPR}"
                 if hide_redemption_only:
@@ -237,7 +245,7 @@ def dashboard(
                 """
                 SELECT
                     id, name, state, county, max_bid, channel, target, trigger_type, min_acreage,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct
+                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain
                 FROM alert_rules
                 WHERE is_active = TRUE
                 ORDER BY id DESC;
@@ -262,6 +270,7 @@ def dashboard(
             "public_land": public_land_only,
             "road_only": road_frontage_only,
             "max_wetland": max_wetland,
+            "no_floodplain": no_floodplain_only,
             "states_summary": states_summary,
             "counties_summary": counties_summary,
             "listings": listings,
@@ -287,6 +296,7 @@ def map_view(
     public_land: str = "",
     road_only: str = "",
     max_wetland: str = "",
+    no_floodplain: str = "",
 ):
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
@@ -310,6 +320,7 @@ def map_view(
             "public_land": public_land.strip() == "1",
             "road_only": road_only.strip() == "1",
             "max_wetland": max_wetland,
+            "no_floodplain": no_floodplain.strip() == "1",
             "counties": counties,
         },
     )
@@ -329,6 +340,7 @@ def api_listings(
     public_land: str = "",
     road_only: str = "",
     max_wetland: str = "",
+    no_floodplain: str = "",
     status: str = "",
     limit: int = 100,
 ):
@@ -345,6 +357,7 @@ def api_listings(
     min_acres_val = _parse_float(min_acres)
     max_acres_val = _parse_float(max_acres)
     max_wetland_val = _parse_float(max_wetland)
+    no_floodplain_only = no_floodplain.strip() == "1"
     safe_limit = max(1, min(int(limit), 500))
 
     bid_expr = "COALESCE(min_bid, NULLIF(metadata->>'min_bid', '')::numeric)"
@@ -369,7 +382,10 @@ def api_listings(
         "COALESCE(metadata->>'redemption_deadline', ''), "
         "closing_at, "
         f"{WETLAND_PCT_EXPR}, "
-        "COALESCE(metadata->'wetland_types', '[]'::jsonb) "
+        "COALESCE(metadata->'wetland_types', '[]'::jsonb), "
+        "COALESCE((metadata->>'in_floodplain')::boolean, FALSE), "
+        "NULLIF(metadata->>'floodplain_pct', '')::numeric, "
+        "COALESCE(metadata->'flood_zones', '[]'::jsonb) "
         "FROM listings WHERE 1=1"
     )
     params: list = []
@@ -400,6 +416,8 @@ def api_listings(
     if max_wetland_val is not None:
         sql += f" AND {WETLAND_PCT_EXPR} IS NOT NULL AND {WETLAND_PCT_EXPR} <= %s"
         params.append(max_wetland_val)
+    if no_floodplain_only:
+        sql += f" AND {NO_FLOODPLAIN_EXPR}"
     if status_filter == "sold":
         sql += f" AND {SOLD_EXPR}"
     elif status_filter == "redemption":
@@ -426,7 +444,7 @@ def api_listings(
         lid, st, cty, title, pin, url, acres_num, bid_num, bid_disp, assessed,
         lat, lon, is_saved, notes, is_sold, winning_bid,
         borders_public, public_name, borders_mfl, has_road, road_name,
-        spatial_checked, is_redemption, redemption_deadline, closing_at, wetland_pct, wetland_types) in rows:
+        spatial_checked, is_redemption, redemption_deadline, closing_at, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones) in rows:
         items.append(
             {
                 "id": lid,
@@ -456,6 +474,9 @@ def api_listings(
                 "closing_at": closing_at.isoformat() if closing_at else None,
                 "wetland_pct": float(wetland_pct) if wetland_pct is not None else None,
                 "wetland_types": wetland_types or [],
+                "in_floodplain": bool(in_floodplain),
+                "floodplain_pct": float(floodplain_pct) if floodplain_pct is not None else None,
+                "flood_zones": flood_zones or [],
             }
         )
     return JSONResponse({"count": len(items), "listings": items})
@@ -473,6 +494,7 @@ def parcels_geojson(
     public_land: str = "",
     road_only: str = "",
     max_wetland: str = "",
+    no_floodplain: str = "",
 ):
     county = county.strip()
     q = q.strip()
@@ -484,6 +506,7 @@ def parcels_geojson(
     max_bid_val = _parse_float(max_bid)
     min_acres_val = _parse_float(min_acres)
     max_wetland_val = _parse_float(max_wetland)
+    no_floodplain_only = no_floodplain.strip() == "1"
 
     bid_expr = "COALESCE(min_bid, NULLIF(metadata->>'min_bid', '')::numeric)"
     acre_expr = "COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric)"
@@ -503,7 +526,10 @@ def parcels_geojson(
         f"{REDEMPTION_EXPR} AS is_redemption, "
         "COALESCE(metadata->>'redemption_deadline', ''), "
         f"{WETLAND_PCT_EXPR}, "
-        "COALESCE(metadata->'wetland_types', '[]'::jsonb) "
+        "COALESCE(metadata->'wetland_types', '[]'::jsonb), "
+        "COALESCE((metadata->>'in_floodplain')::boolean, FALSE), "
+        "NULLIF(metadata->>'floodplain_pct', '')::numeric, "
+        "COALESCE(metadata->'flood_zones', '[]'::jsonb) "
         "FROM listings WHERE location IS NOT NULL"
     )
     params: list = []
@@ -528,6 +554,8 @@ def parcels_geojson(
     if max_wetland_val is not None:
         sql += f" AND {WETLAND_PCT_EXPR} IS NOT NULL AND {WETLAND_PCT_EXPR} <= %s"
         params.append(max_wetland_val)
+    if no_floodplain_only:
+        sql += f" AND {NO_FLOODPLAIN_EXPR}"
     if not show_sold_only:
         sql += f" AND NOT {SOLD_EXPR}"
     if hide_redemption_only:
@@ -544,7 +572,7 @@ def parcels_geojson(
         lid, cty, title, url, acres, bid, assessed, lon, lat, boundary_json,
         is_saved, notes, is_sold, winning_bid,
         borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked,
-        is_redemption, redemption_deadline, wetland_pct, wetland_types) in rows:
+        is_redemption, redemption_deadline, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones) in rows:
         if lon is None or lat is None:
             continue
         geom = json.loads(boundary_json) if boundary_json else {
@@ -579,6 +607,9 @@ def parcels_geojson(
                     "redemption_deadline": redemption_deadline,
                     "wetland_pct": float(wetland_pct) if wetland_pct is not None else None,
                     "wetland_types": wetland_types or [],
+                    "in_floodplain": bool(in_floodplain),
+                    "floodplain_pct": float(floodplain_pct) if floodplain_pct is not None else None,
+                    "flood_zones": flood_zones or [],
                 },
             }
         )
@@ -809,6 +840,7 @@ def create_alert(
     require_road_frontage: str = Form(""),
     include_redemption: str = Form(""),
     max_wetland_pct: str = Form(""),
+    exclude_floodplain: str = Form(""),
 ):
     max_bid_val = _parse_float(max_bid)
     min_acreage_val = _parse_float(min_acreage)
@@ -820,9 +852,9 @@ def create_alert(
                 """
                 INSERT INTO alert_rules (
                     name, state, county, max_bid, min_acreage, trigger_type, channel, target,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct
+                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain
                 )
-                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     name.strip(),
@@ -837,6 +869,7 @@ def create_alert(
                     require_road_frontage == "1",
                     include_redemption == "1",
                     max_wetland_val,
+                    exclude_floodplain == "1",
                 ),
             )
         conn.commit()

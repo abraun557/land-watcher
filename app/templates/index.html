@@ -86,6 +86,10 @@
           <span>Road Frontage</span>
         </label>
         <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 cursor-pointer">
+          <input type="checkbox" name="no_floodplain" value="1" {% if no_floodplain %}checked{% endif %} class="accent-cyan-400" />
+          <span>No Floodplain</span>
+        </label>
+        <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 cursor-pointer">
           <input type="checkbox" name="hide_redemption" value="1" {% if hide_redemption %}checked{% endif %} class="accent-purple-400" />
           <span>Hide Redemption</span>
         </label>
@@ -94,7 +98,7 @@
           <span>Show Sold</span>
         </label>
         <button type="submit" class="bg-slate-800 hover:bg-slate-700 px-3.5 py-2 rounded-lg text-sm font-medium">Filter</button>
-        {% if query or max_bid or min_acres or max_wetland or saved_only or show_sold or hide_redemption or public_land or road_only %}
+        {% if query or max_bid or min_acres or max_wetland or no_floodplain or saved_only or show_sold or hide_redemption or public_land or road_only %}
         <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county }}{% endif %}{% endif %}" class="bg-slate-900 border border-slate-700 hover:bg-slate-800 px-3 py-2 rounded-lg text-sm text-slate-300">Clear</a>
         {% endif %}
       </form>
@@ -153,7 +157,7 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800">
-          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked, is_redemption, redemption_deadline, wetland_pct, wetland_types in listings %}
+          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked, is_redemption, redemption_deadline, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones in listings %}
           <tr class="hover:bg-slate-800/40 {{ 'opacity-60' if is_sold else '' }}">
             <td class="px-3 py-3 text-center">
               <button type="button" onclick="toggleRowSave(this, {{ id }})" data-saved="{{ '1' if is_saved else '0' }}" class="text-base {{ 'text-amber-400' if is_saved else 'text-slate-600 hover:text-amber-300' }}">
@@ -198,6 +202,11 @@
                 {% if wetland_pct is not none %}
                 <span title="{{ wetland_types|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded {% if wetland_pct == 0 %}bg-emerald-950 text-emerald-300 border border-emerald-800{% elif wetland_pct < 50 %}bg-amber-950 text-amber-300 border border-amber-800{% else %}bg-rose-950 text-rose-300 border border-rose-800{% endif %}">
                   {{ '%.0f'|format(wetland_pct) }}% Wetland
+                </span>
+                {% endif %}
+                {% if in_floodplain %}
+                <span title="FEMA Zone: {{ flood_zones|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800">
+                  Floodplain{% if floodplain_pct is not none %} {{ '%.0f'|format(floodplain_pct) }}%{% endif %}
                 </span>
                 {% endif %}
               </div>
@@ -269,12 +278,16 @@
             <input type="checkbox" name="include_redemption" value="1" class="accent-purple-400" />
             <span>Include Redemption</span>
           </label>
+          <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 cursor-pointer">
+            <input type="checkbox" name="exclude_floodplain" value="1" class="accent-cyan-400" />
+            <span>No Floodplain</span>
+          </label>
           <input type="number" name="max_wetland_pct" min="0" max="100" step="5" placeholder="Max wet %" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs w-28" />
         </div>
       </form>
 
       <div class="space-y-2">
-        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption, r_max_wetland in rules %}
+        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption, r_max_wetland, r_no_flood in rules %}
         <div class="flex items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-sm">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <span class="font-medium">{{ r_name }}</span>
@@ -287,6 +300,9 @@
             {% endif %}
             {% if r_max_wetland is not none %}
             <span class="text-xs bg-amber-950 text-amber-300 px-2 py-0.5 rounded">&le; {{ '{:g}'.format(r_max_wetland) }}% wet</span>
+            {% endif %}
+            {% if r_no_flood %}
+            <span class="text-xs bg-cyan-950 text-cyan-300 px-2 py-0.5 rounded">No Floodplain</span>
             {% endif %}
             {% if r_public %}
             <span class="text-xs bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded">Public Land</span>
