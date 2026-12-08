@@ -130,7 +130,7 @@ def handle_stripe_webhook(database_url: str, raw_body: bytes, sig_header: str | 
                 customer_id = obj.get("customer")
                 sub_id = obj.get("id")
                 status = (obj.get("status") or "").lower()
-                period_end = _ts_to_dt(obj.get("current_period_end"))
+                period_end = _ts_to_dt(obj.get("current_period_end") or ((obj.get("items") or {}).get("data") or [{}])[0].get("current_period_end"))
                 is_active = event_type == "customer.subscription.updated" and status in ("active", "trialing")
                 new_plan = "pro" if is_active else "free"
                 cur.execute(
@@ -144,6 +144,19 @@ def handle_stripe_webhook(database_url: str, raw_body: bytes, sig_header: str | 
                     """,
                     (new_plan, status, period_end, sub_id, customer_id, sub_id),
                 )
+
+            elif event_type == "invoice.payment_failed":
+                customer_id = obj.get("customer")
+                sub_id = obj.get("subscription")
+                if customer_id or sub_id:
+                    cur.execute(
+                        """
+                        UPDATE users
+                        SET subscription_status = 'past_due'
+                        WHERE stripe_customer_id = %s OR stripe_subscription_id = %s;
+                        """,
+                        (customer_id, sub_id),
+                    )
 
         conn.commit()
 
