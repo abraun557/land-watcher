@@ -17,7 +17,9 @@ PUBLIC_LAND_ENDPOINTS = [
     "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_Managed_Lands_Dissolved_WTM_Ext/MapServer/0/query",
 ]
 
-MFL_ENDPOINTS = []
+MFL_ENDPOINTS = [
+    "https://services5.arcgis.com/Ul9AyFFeFTjf08DW/arcgis/rest/services/X13661_FR_GIS_TAXLAW_PT_SV/FeatureServer/0/query",
+]
 
 ROAD_ENDPOINTS = [
     "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/2/query",
@@ -44,11 +46,11 @@ def _esri_geom_to_geojson(geom: dict | None) -> dict | None:
     return None
 
 
-def _query_arcgis_features(client: httpx.Client, url: str, bbox: tuple[float, float, float, float]) -> list[dict]:
+def _query_arcgis_features(client: httpx.Client, url: str, bbox: tuple[float, float, float, float], where: str = "1=1") -> list[dict]:
     xmin, ymin, xmax, ymax = bbox
     for out_fmt in ("geojson", "json"):
         params = {
-            "where": "1=1",
+            "where": where,
             "geometry": f"{xmin},{ymin},{xmax},{ymax}",
             "geometryType": "esriGeometryEnvelope",
             "inSR": "4326",
@@ -199,9 +201,10 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     if borders_public:
                         break
 
+                mfl_bbox = (bbox[0] - 0.005, bbox[1] - 0.005, bbox[2] + 0.005, bbox[3] + 0.005)
                 for ep in MFL_ENDPOINTS:
-                    for feat in _query_arcgis_features(client, ep, bbox):
-                        if _within_meters(cur, parcel_geojson, feat.get("geometry"), 15.0):
+                    for feat in _query_arcgis_features(client, ep, mfl_bbox, where="AC_OP_PLS > 0"):
+                        if _within_meters(cur, parcel_geojson, feat.get("geometry"), 420.0):
                             borders_mfl = True
                             break
                     if borders_mfl:
