@@ -25,6 +25,10 @@ ROAD_ENDPOINTS = [
     "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer/8/query",
 ]
 
+WETLAND_ENDPOINTS = [
+    "https://dnrmaps.wi.gov/arcgis/rest/services/DW_Map_Dynamic/WT_Wisconsin_Wetland_Inventory_NWI_WTM_Ext_Dynamic_L16/MapServer/8/query",
+]
+
 
 def _esri_geom_to_geojson(geom: dict | None) -> dict | None:
     if not isinstance(geom, dict):
@@ -103,11 +107,56 @@ def _within_meters(cur, parcel_geojson: str, feature_geom: dict, meters: float) 
         return False
 
 
+def _calc_wetland_overlap(cur, parcel_geojson: str, wetland_feats: list[dict]) -> tuple[bool, float | None, list[str]]:
+    geoms = [json.dumps(f["geometry"]) for f in wetland_feats if f.get("geometry")]
+    if not geoms:
+        return False, 0.0, []
+    try:
+        cur.execute(
+            """
+            WITH p AS (
+                SELECT ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326)) AS geom
+            ),
+            w AS (
+                SELECT ST_Union(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(g), 4326))) AS geom
+                FROM unnest(%s::text[]) AS g
+            )
+            SELECT
+                ST_Intersects(p.geom, w.geom) AS intersects,
+                CASE
+                    WHEN GeometryType(p.geom) IN ('POLYGON', 'MULTIPOLYGON')
+                         AND ST_Area(p.geom::geography) > 0
+                    THEN ROUND(
+                        (ST_Area(ST_Intersection(p.geom, w.geom)::geography)
+                         / ST_Area(p.geom::geography) * 100.0)::numeric,
+                        1
+                    )
+                    ELSE NULL
+                END AS pct
+            FROM p, w;
+            """,
+            (parcel_geojson, geoms),
+        )
+        row = cur.fetchone()
+        if not row or not row[0]:
+            return False, 0.0, []
+        pct = float(row[1]) if row[1] is not None else None
+        types = sorted({
+            _extract_label(f.get("properties") or {}, ("WETLAND_CLASS_DESC", "CURRENT_WET_CODE"))
+            for f in wetland_feats
+        } - {""})
+        return True, pct, types
+    except Exception:
+        cur.connection.rollback()
+        return False, None, []
+
+
 def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
     checked = 0
     public_hits = 0
     mfl_hits = 0
     road_hits = 0
+    wetland_hits = 0
 
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
@@ -170,12 +219,20 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     if has_road:
                         break
 
+                wetland_feats = []
+                for ep in WETLAND_ENDPOINTS:
+                    wetland_feats.extend(_query_arcgis_features(client, ep, bbox))
+                has_wetlands, wetland_pct, wetland_types = _calc_wetland_overlap(cur, parcel_geojson, wetland_feats)
+
                 patch = {
                     "borders_public_land": borders_public,
                     "public_land_name": public_name,
                     "borders_mfl": borders_mfl,
                     "has_road_frontage": has_road,
                     "road_name": road_name,
+                    "has_wetlands": has_wetlands,
+                    "wetland_pct": wetland_pct,
+                    "wetland_types": wetland_types,
                     "spatial_checked_at": datetime.now(timezone.utc).isoformat(),
                 }
                 cur.execute(
@@ -195,10 +252,13 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     mfl_hits += 1
                 if has_road:
                     road_hits += 1
+                if has_wetlands:
+                    wetland_hits += 1
 
     return {
         "checked": checked,
         "public_land": public_hits,
         "mfl_open": mfl_hits,
         "road_frontage": road_hits,
+        "wetlands": wetland_hits,
     }
