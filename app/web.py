@@ -744,6 +744,10 @@ def export_watchlist_kml():
                     closing_at,
                     COALESCE(metadata->>'catalog_url', url, ''),
                     COALESCE(notes, ''),
+                    NULLIF(metadata->>'wetland_pct', '')::numeric,
+                    COALESCE((metadata->>'in_floodplain')::boolean, FALSE),
+                    NULLIF(metadata->>'floodplain_pct', '')::numeric,
+                    COALESCE(metadata->'flood_zones', '[]'::jsonb),
                     ST_AsKML(COALESCE(boundary, location::geometry))
                 FROM listings
                 WHERE is_saved = TRUE
@@ -754,7 +758,7 @@ def export_watchlist_kml():
             rows = cur.fetchall()
 
     placemarks: list[str] = []
-    for county, pin, title, acres, bid, assessed, closing_at, url, notes, kml_geom in rows:
+    for county, pin, title, acres, bid, assessed, closing_at, url, notes, wetland_pct, in_floodplain, floodplain_pct, flood_zones, kml_geom in rows:
         details = [f"<b>County:</b> {xml_escape(county)}"]
         if pin:
             details.append(f"<b>PIN:</b> {xml_escape(pin)}")
@@ -766,6 +770,12 @@ def export_watchlist_kml():
             details.append(f"<b>Assessed:</b> ${xml_escape(str(assessed))}")
         if closing_at:
             details.append(f"<b>Ends:</b> {closing_at.strftime('%b %d, %Y %I:%M %p')}")
+        if wetland_pct is not None:
+            details.append(f"<b>Wetland:</b> {round(float(wetland_pct))}%")
+        if in_floodplain:
+            fp_pct = f"{round(float(floodplain_pct))}%" if floodplain_pct is not None else "Yes"
+            zones = f" (Zone {xml_escape(', '.join(flood_zones))})" if flood_zones else ""
+            details.append(f"<b>Floodplain:</b> {fp_pct}{zones}")
         if notes:
             details.append(f"<b>Notes:</b> {xml_escape(notes)}")
         if url:
