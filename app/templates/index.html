@@ -77,6 +77,13 @@
         <input type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-24" />
         <input type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-28" />
         <input type="number" name="max_wetland" value="{{ max_wetland }}" min="0" max="100" step="5" placeholder="Max wet %" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-24" />
+        <input type="number" name="max_fmv_pct" value="{{ max_fmv_pct }}" min="1" max="200" step="5" placeholder="Max FMV %" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-28" />
+        <select name="sort" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-sm">
+          <option value="score" {% if sort == "score" %}selected{% endif %}>Sort: Deal Score</option>
+          <option value="discount" {% if sort == "discount" %}selected{% endif %}>Sort: % of FMV</option>
+          <option value="bid_asc" {% if sort == "bid_asc" %}selected{% endif %}>Sort: Lowest Bid</option>
+          <option value="closing" {% if sort == "closing" %}selected{% endif %}>Sort: Closing Soon</option>
+        </select>
         <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 cursor-pointer">
           <input type="checkbox" name="public_land" value="1" {% if public_land %}checked{% endif %} class="accent-teal-400" />
           <span>Public / MFL</span>
@@ -90,6 +97,10 @@
           <span>No Floodplain</span>
         </label>
         <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 cursor-pointer">
+          <input type="checkbox" name="raw_only" value="1" {% if raw_only %}checked{% endif %} class="accent-emerald-400" />
+          <span>Raw Land Only</span>
+        </label>
+        <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 cursor-pointer">
           <input type="checkbox" name="hide_redemption" value="1" {% if hide_redemption %}checked{% endif %} class="accent-purple-400" />
           <span>Hide Redemption</span>
         </label>
@@ -98,7 +109,7 @@
           <span>Show Sold</span>
         </label>
         <button type="submit" class="bg-slate-800 hover:bg-slate-700 px-3.5 py-2 rounded-lg text-sm font-medium">Filter</button>
-        {% if query or max_bid or min_acres or max_wetland or no_floodplain or saved_only or show_sold or hide_redemption or public_land or road_only %}
+        {% if query or max_bid or min_acres or max_wetland or max_fmv_pct or no_floodplain or raw_only or saved_only or show_sold or hide_redemption or public_land or road_only or (sort and sort != 'score') %}
         <a href="/{% if selected_state %}?state={{ selected_state }}{% if selected_county %}&county={{ selected_county }}{% endif %}{% endif %}" class="bg-slate-900 border border-slate-700 hover:bg-slate-800 px-3 py-2 rounded-lg text-sm text-slate-300">Clear</a>
         {% endif %}
       </form>
@@ -157,7 +168,7 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800">
-          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked, is_redemption, redemption_deadline, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones, est_fmv, bid_to_fmv_pct, has_improvements, improvement_value, annual_tax, prop_class_label in listings %}
+          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked, is_redemption, redemption_deadline, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones, est_fmv, bid_to_fmv_pct, has_improvements, improvement_value, annual_tax, prop_class_label, deal_score in listings %}
           <tr class="hover:bg-slate-800/40 {{ 'opacity-60' if is_sold else '' }}">
             <td class="px-3 py-3 text-center">
               <button type="button" onclick="toggleRowSave(this, {{ id }})" data-saved="{{ '1' if is_saved else '0' }}" class="text-base {{ 'text-amber-400' if is_saved else 'text-slate-600 hover:text-amber-300' }}">
@@ -222,6 +233,11 @@
                 {% if prop_class_label %}
                 <span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400 border border-slate-700/80">
                   {{ prop_class_label }}
+                </span>
+                {% endif %}
+                {% if spatial_checked and deal_score is not none %}
+                <span title="Deal Score (0-100): dry upland, public/MFL access, road frontage, FMV discount, raw land &amp; acreage" class="inline-block text-[11px] font-semibold px-1.5 py-0.5 rounded {% if deal_score >= 70 %}bg-teal-950 text-teal-300 border border-teal-700{% elif deal_score >= 45 %}bg-sky-950 text-sky-300 border border-sky-800{% else %}bg-slate-800/60 text-slate-400 border border-slate-700/60{% endif %}">
+                  Score {{ deal_score }}
                 </span>
                 {% endif %}
               </div>

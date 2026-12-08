@@ -38,6 +38,30 @@ PUBLIC_OR_MFL_EXPR = (
 ROAD_FRONTAGE_EXPR = "COALESCE((metadata->>'has_road_frontage')::boolean, FALSE)"
 WETLAND_PCT_EXPR = "NULLIF(metadata->>'wetland_pct', '')::numeric"
 NO_FLOODPLAIN_EXPR = "(metadata ? 'in_floodplain' AND COALESCE((metadata->>'in_floodplain')::boolean, FALSE) = FALSE)"
+RAW_LAND_EXPR = "COALESCE((metadata->>'has_improvements')::boolean, FALSE) = FALSE"
+BID_TO_FMV_EXPR = "NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric"
+DEAL_SCORE_EXPR = f"""
+    ROUND(
+        (
+            CASE
+                WHEN COALESCE((metadata->>'in_floodplain')::boolean, FALSE) = TRUE THEN 0
+                ELSE GREATEST(0, LEAST(30, (100 - COALESCE(NULLIF(metadata->>'wetland_pct', '')::numeric, 50)) * 0.30))
+            END
+            + CASE WHEN {PUBLIC_OR_MFL_EXPR} THEN 25 ELSE 0 END
+            + CASE WHEN {ROAD_FRONTAGE_EXPR} THEN 15 ELSE 0 END
+            + CASE
+                WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric IS NULL THEN 0
+                WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric <= 50 THEN 20
+                WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric <= 80 THEN 12
+                WHEN NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric <= 100 THEN 5
+                ELSE 0
+            END
+            + CASE WHEN COALESCE((metadata->>'has_improvements')::boolean, FALSE) = FALSE THEN 5 ELSE 0 END
+            + CASE WHEN COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric, 0) >= 2 THEN 5 ELSE 0 END
+        )::numeric,
+        0
+    )::int
+"""
 
 SW_JS = """
 self.addEventListener('push', event => {
@@ -107,6 +131,9 @@ def dashboard(
     road_only: str = "",
     max_wetland: str = "",
     no_floodplain: str = "",
+    raw_only: str = "",
+    max_fmv_pct: str = "",
+    sort: str = "score",
     test: str = "",
     spatial: str = "",
 ):
@@ -122,11 +149,16 @@ def dashboard(
     min_acres_val = _parse_float(min_acres)
     max_wetland_val = _parse_float(max_wetland)
     no_floodplain_only = no_floodplain.strip() == "1"
+    raw_land_only = raw_only.strip() == "1"
+    max_fmv_pct_val = _parse_float(max_fmv_pct)
+    raw_land_only = raw_only.strip() == "1"
+    max_fmv_pct_val = _parse_float(max_fmv_pct)
+    sort_mode = (sort or "score").strip().lower()
 
     bid_expr = "COALESCE(min_bid, NULLIF(metadata->>'min_bid', '')::numeric)"
     acre_expr = "COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric)"
 
-    if saved_only or public_land_only or road_frontage_only or max_wetland_val is not None or no_floodplain_only or q or (state and county):
+    if saved_only or public_land_only or road_frontage_only or max_wetland_val is not None or no_floodplain_only or raw_land_only or max_fmv_pct_val is not None or q or (state and county):
         view_mode = "parcels"
     elif state:
         view_mode = "counties"
@@ -203,7 +235,8 @@ def dashboard(
                     "COALESCE((metadata->>'in_floodplain')::boolean, FALSE), "
                     "NULLIF(metadata->>'floodplain_pct', '')::numeric, "
                     "COALESCE(metadata->'flood_zones', '[]'::jsonb), "
-                    "NULLIF(metadata->>'est_fmv', '')::numeric, NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric, COALESCE((metadata->>'has_improvements')::boolean, FALSE), NULLIF(metadata->>'improvement_value', '')::numeric, NULLIF(metadata->>'annual_tax', '')::numeric, COALESCE(metadata->>'prop_class_label', '') "
+                    "NULLIF(metadata->>'est_fmv', '')::numeric, NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric, COALESCE((metadata->>'has_improvements')::boolean, FALSE), NULLIF(metadata->>'improvement_value', '')::numeric, NULLIF(metadata->>'annual_tax', '')::numeric, COALESCE(metadata->>'prop_class_label', ''), "
+                    f"{DEAL_SCORE_EXPR} AS deal_score "
                     "FROM listings WHERE 1=1"
                 )
                 params = []
@@ -233,11 +266,24 @@ def dashboard(
                     params.append(max_wetland_val)
                 if no_floodplain_only:
                     sql += f" AND {NO_FLOODPLAIN_EXPR}"
+                if raw_land_only:
+                    sql += f" AND {RAW_LAND_EXPR}"
+                if max_fmv_pct_val is not None:
+                    sql += f" AND {BID_TO_FMV_EXPR} IS NOT NULL AND {BID_TO_FMV_EXPR} <= %s"
+                    params.append(max_fmv_pct_val)
                 if not show_sold_only:
                     sql += f" AND NOT {SOLD_EXPR}"
                 if hide_redemption_only:
                     sql += f" AND NOT {REDEMPTION_EXPR}"
-                sql += " ORDER BY is_saved DESC, is_sold ASC, is_redemption ASC, closing_at ASC NULLS LAST, id DESC LIMIT 200;"
+                if sort_mode == "bid_asc":
+                    order_clause = f"is_saved DESC, is_sold ASC, is_redemption ASC, {bid_expr} ASC NULLS LAST, deal_score DESC, id DESC"
+                elif sort_mode == "closing":
+                    order_clause = "is_saved DESC, is_sold ASC, is_redemption ASC, closing_at ASC NULLS LAST, deal_score DESC, id DESC"
+                elif sort_mode == "discount":
+                    order_clause = f"is_saved DESC, is_sold ASC, is_redemption ASC, {BID_TO_FMV_EXPR} ASC NULLS LAST, deal_score DESC, id DESC"
+                else:
+                    order_clause = "is_saved DESC, is_sold ASC, is_redemption ASC, deal_score DESC, closing_at ASC NULLS LAST, id DESC"
+                sql += f" ORDER BY {order_clause} LIMIT 200;"
                 cur.execute(sql, params)
                 for row in cur.fetchall():
                     listings.append((*row[:15], _fmt_winning_bid(row[15]), *row[16:]))
@@ -272,6 +318,9 @@ def dashboard(
             "road_only": road_frontage_only,
             "max_wetland": max_wetland,
             "no_floodplain": no_floodplain_only,
+            "raw_only": raw_land_only,
+            "max_fmv_pct": max_fmv_pct,
+            "sort": sort_mode,
             "states_summary": states_summary,
             "counties_summary": counties_summary,
             "listings": listings,
@@ -342,6 +391,8 @@ def api_listings(
     road_only: str = "",
     max_wetland: str = "",
     no_floodplain: str = "",
+    raw_only: str = "",
+    max_fmv_pct: str = "",
     status: str = "",
     limit: int = 100,
 ):
@@ -420,6 +471,11 @@ def api_listings(
         params.append(max_wetland_val)
     if no_floodplain_only:
         sql += f" AND {NO_FLOODPLAIN_EXPR}"
+    if raw_land_only:
+        sql += f" AND {RAW_LAND_EXPR}"
+    if max_fmv_pct_val is not None:
+        sql += f" AND {BID_TO_FMV_EXPR} IS NOT NULL AND {BID_TO_FMV_EXPR} <= %s"
+        params.append(max_fmv_pct_val)
     if status_filter == "sold":
         sql += f" AND {SOLD_EXPR}"
     elif status_filter == "redemption":
