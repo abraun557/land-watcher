@@ -73,15 +73,32 @@ def ensure_saas_schema(cur) -> None:
         );
         ALTER TABLE alert_rules
             ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
-        ALTER TABLE push_subscriptions
-            ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
+        DO $$
+        BEGIN
+            IF to_regclass('public.push_subscriptions') IS NOT NULL THEN
+                ALTER TABLE push_subscriptions
+                    ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
+            END IF;
+        END
+        $$;
         """
     )
 
 
 def assign_orphan_records_to_user(cur, user_id: int) -> None:
     cur.execute("UPDATE alert_rules SET user_id = %s WHERE user_id IS NULL;", (user_id,))
-    cur.execute("UPDATE push_subscriptions SET user_id = %s WHERE user_id IS NULL;", (user_id,))
+    cur.execute(
+        """
+        DO $$
+        BEGIN
+            IF to_regclass('public.push_subscriptions') IS NOT NULL THEN
+                UPDATE push_subscriptions SET user_id = %s WHERE user_id IS NULL;
+            END IF;
+        END
+        $$;
+        """,
+        (user_id,),
+    )
     cur.execute(
         """
         INSERT INTO user_saved_parcels (user_id, listing_id, notes)
