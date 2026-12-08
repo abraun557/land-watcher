@@ -43,8 +43,7 @@
         </a>
         {% endif %}
         <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only or show_sold or hide_redemption or public_land or road_only %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% if show_sold %}&show_sold=1{% endif %}{% if hide_redemption %}&hide_redemption=1{% endif %}{% if public_land %}&public_land=1{% endif %}{% if road_only %}&road_only=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-3.5 py-2 rounded-lg">
-          Map View
-        </a>
+          Map View {% if not is_pro %}<span class="ml-1.5 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200">🔒 PRO</span>{% endif %}</a>
         <form method="post" action="/spatial-tag">
           <button type="submit" class="bg-teal-700 hover:bg-teal-600 text-white text-sm font-medium px-3.5 py-2 rounded-lg">
             Tag Spatial
