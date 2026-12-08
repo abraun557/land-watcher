@@ -197,7 +197,13 @@
       }
     });
 
-    const map = L.map("map", { center: [44.78, -89.82], zoom: 7, layers: [satellite, boundaries, clusters] });
+    const _qp = new URLSearchParams(window.location.search);
+    const _qLat = parseFloat(_qp.get("lat"));
+    const _qLon = parseFloat(_qp.get("lon"));
+    const _qZoom = parseInt(_qp.get("zoom"), 10);
+    const _initCenter = (!Number.isNaN(_qLat) && !Number.isNaN(_qLon)) ? [_qLat, _qLon] : [44.78, -89.82];
+    const _initZoom = !Number.isNaN(_qZoom) ? _qZoom : 7;
+    const map = L.map("map", { center: _initCenter, zoom: _initZoom, layers: [satellite, boundaries, clusters] });
     map.on("overlayadd", (e) => { if (e.layer === mflOpen) refreshMflLayer(); });
     map.on("moveend", () => { if (map.hasLayer(mflOpen)) refreshMflLayer(); });
     L.control.layers(
@@ -261,7 +267,7 @@
 
       return `
         <div class="space-y-2 w-64">
-          <div class="font-semibold text-slate-100">${esc(p.title)}</div>
+          <a href="/listing/${p.id}" class="font-semibold text-slate-100 hover:text-teal-300 hover:underline block">${esc(p.title)}</a>
           ${badges.length ? `<div class="flex flex-wrap gap-1">${badges.join("")}</div>` : ""}
           <div class="text-xs text-emerald-300">${meta}</div>
           <div class="flex items-center justify-between gap-2 pt-1 text-xs">
