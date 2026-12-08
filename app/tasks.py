@@ -304,13 +304,19 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                     continue
                 cleaned = raw.strip()
                 stripped = cleaned.replace("-", "").replace(".", "").replace(" ", "")
-                for cand in (cleaned, stripped):
+                extra = []
+                if county.strip().upper() == "WAUKESHA":
+                    m_wk = re.match(r"^([A-Z]{3})(\d+)$", stripped.upper())
+                    if m_wk:
+                        pfx, digs = m_wk.group(1), m_wk.group(2)
+                        extra.extend([f"{pfx} {digs}", f"{pfx[:2]} {pfx[2]}{digs}"])
+                for cand in (cleaned, stripped, *extra):
                     if cand and cand not in candidates:
                         candidates.append(cand)
             if candidates:
                 by_county.setdefault(county.strip().upper(), []).append((lid, candidates))
 
-        with httpx.Client(timeout=30.0) as client:
+        with httpx.Client(timeout=60.0) as client:
             for county_upper, items in by_county.items():
                 for i in range(0, len(items), 25):
                     batch = items[i : i + 25]
@@ -321,7 +327,7 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                             pin_map[cand] = lid
                     in_clause = ",".join(f"'{p.replace(chr(39), '')}'" for p in pin_map)
                     where = (
-                        f"UPPER(CONAME) = '{county_upper}' "
+                        f"CONAME = '{county_upper}' "
                         f"AND (PARCELID IN ({in_clause}) OR TAXPARCELID IN ({in_clause}))"
                     )
 
