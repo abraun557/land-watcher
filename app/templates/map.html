@@ -106,18 +106,62 @@
     );
 
     const publicLands = arcgisTileLayer(
-      "https://dnrmaps.wi.gov/arcgis/rest/services/WM_Public_Access_Lands/WM_Public_Access_Lands_WTM_Ext/MapServer",
-      "show:0,1,2",
-      "WI DNR Public Access Lands",
+      "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_PUBLIC_LAND_WTM_Ext/MapServer",
+      "show:0,1,2,3,4,5,6",
+      "WI DNR Public Lands",
       0.55
     );
 
-    const mflOpen = arcgisTileLayer(
-      "https://dnrmaps.wi.gov/arcgis/rest/services/FR_MFL_FCL_Open_Lands/FR_MFL_FCL_Open_Lands_WTM_Ext/MapServer",
-      "show:0,1",
-      "WI DNR MFL/FCL Open Lands",
-      0.55
-    );
+    const mflOpen = L.layerGroup();
+    let mflAbort = null;
+
+    async function refreshMflLayer() {
+      if (!map.hasLayer(mflOpen)) return;
+      if (map.getZoom() < 10) {
+        mflOpen.clearLayers();
+        return;
+      }
+      if (mflAbort) mflAbort.abort();
+      mflAbort = new AbortController();
+      const b = map.getBounds();
+      const params = new URLSearchParams({
+        where: "AC_OP_PLS > 0",
+        geometry: `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`,
+        geometryType: "esriGeometryEnvelope",
+        inSR: "4326",
+        spatialRel: "esriSpatialRelIntersects",
+        outFields: "TAX_TYPE,AC_OP_PLS,ORDER_EXP",
+        outSR: "4326",
+        resultRecordCount: "500",
+        f: "geojson"
+      });
+      try {
+        const res = await fetch(
+          `https://services5.arcgis.com/Ul9AyFFeFTjf08DW/arcgis/rest/services/X13661_FR_GIS_TAXLAW_PT_SV/FeatureServer/0/query?${params}`,
+          { signal: mflAbort.signal }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        mflOpen.clearLayers();
+        L.geoJSON(data, {
+          pointToLayer: (feat, latlng) => L.circleMarker(latlng, {
+            radius: 6,
+            color: "#14b8a6",
+            weight: 1.5,
+            fillColor: "#2dd4bf",
+            fillOpacity: 0.7
+          }),
+          onEachFeature: (feat, layer) => {
+            const p = feat.properties || {};
+            const ac = p.AC_OP_PLS ? `${Number(p.AC_OP_PLS).toFixed(1)} ac open` : "Open";
+            const exp = p.ORDER_EXP ? ` &middot; Exp ${esc(p.ORDER_EXP)}` : "";
+            layer.bindPopup(`<div class="text-xs"><strong class="text-teal-300">${esc(p.TAX_TYPE || "MFL")} Open</strong><br/>${ac}${exp}</div>`);
+          }
+        }).addTo(mflOpen);
+      } catch (e) {
+        if (e.name !== "AbortError") console.warn("MFL layer fetch failed", e);
+      }
+    }
 
     const styleNormal = { color: "#10b981", weight: 2, fillColor: "#10b981", fillOpacity: 0.22 };
     const styleSold = { color: "#f43f5e", weight: 1.5, fillColor: "#f43f5e", fillOpacity: 0.14 };
@@ -150,6 +194,8 @@
     });
 
     const map = L.map("map", { center: [44.78, -89.82], zoom: 7, layers: [satellite, boundaries, clusters] });
+    map.on("overlayadd", (e) => { if (e.layer === mflOpen) refreshMflLayer(); });
+    map.on("moveend", () => { if (map.hasLayer(mflOpen)) refreshMflLayer(); });
     L.control.layers(
       { "Satellite": satellite, "Street": street },
       {
