@@ -27,6 +27,18 @@ from app.tasks import geocode_wi_parcels, scrape_source
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "").strip()
+BASE_URL = (os.getenv("BASE_URL") or "").strip().rstrip("/")
+COOKIE_SECURE = (os.getenv("COOKIE_SECURE") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _resolve_base_url(request: Request) -> str:
+    if BASE_URL:
+        return BASE_URL
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    if proto and host:
+        return f"{proto}://{host}".rstrip("/")
+    return str(request.base_url).rstrip("/")
 
 app = FastAPI(title="Land Watcher")
 templates = Jinja2Templates(directory="app/templates")
@@ -184,6 +196,7 @@ def login_submit(request: Request, email: str = Form(...), password: str = Form(
         max_age=SESSION_MAX_AGE,
         httponly=True,
         samesite="lax",
+        secure=COOKIE_SECURE,
     )
     return resp
 
@@ -236,6 +249,7 @@ def signup_submit(request: Request, email: str = Form(...), password: str = Form
         max_age=SESSION_MAX_AGE,
         httponly=True,
         samesite="lax",
+        secure=COOKIE_SECURE,
     )
     return resp
 
@@ -243,7 +257,7 @@ def signup_submit(request: Request, email: str = Form(...), password: str = Form
 @app.post("/logout")
 def logout_submit():
     resp = RedirectResponse(url="/login", status_code=303)
-    resp.delete_cookie(SESSION_COOKIE_NAME)
+    resp.delete_cookie(SESSION_COOKIE_NAME, samesite="lax", secure=COOKIE_SECURE)
     return resp
 
 
@@ -271,7 +285,7 @@ def billing_checkout(request: Request, interval: str = Form("monthly")):
     if not user:
         return RedirectResponse(url="/login", status_code=303)
     try:
-        base_url = str(request.base_url).rstrip("/")
+        base_url = _resolve_base_url(request)
         url = create_checkout_session(DATABASE_URL, user, base_url, interval=interval)
         return RedirectResponse(url=url, status_code=303)
     except Exception as exc:
@@ -284,7 +298,7 @@ def billing_portal(request: Request):
     if not user:
         return RedirectResponse(url="/login", status_code=303)
     try:
-        base_url = str(request.base_url).rstrip("/")
+        base_url = _resolve_base_url(request)
         url = create_portal_session(user, base_url)
         return RedirectResponse(url=url, status_code=303)
     except Exception as exc:
