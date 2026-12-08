@@ -369,6 +369,30 @@ def dashboard(
             saved_sel, saved_sel_params = _saved_subquery(current_user)
             saved_join_sql, saved_join_params = _saved_join(current_user)
 
+            pro_gate_triggered = False
+            if not is_pro:
+                if (
+                    public_land_only
+                    or road_frontage_only
+                    or max_wetland_val is not None
+                    or no_floodplain_only
+                    or raw_land_only
+                    or max_fmv_pct_val is not None
+                    or sort_mode in ("score", "discount")
+                ):
+                    pro_gate_triggered = True
+                public_land_only = False
+                road_frontage_only = False
+                max_wetland_val = None
+                no_floodplain_only = False
+                raw_land_only = False
+                max_fmv_pct_val = None
+                if sort_mode not in ("bid_asc", "closing"):
+                    sort_mode = "closing"
+                if saved_only and not current_user:
+                    saved_only = False
+                    view_mode = "counties" if state else "states" 
+
             if view_mode == "states":
                 sql = (
                     f"SELECT state, COUNT(DISTINCT county), COUNT(*), MIN({bid_expr}) "
@@ -483,7 +507,19 @@ def dashboard(
                 sql += f" ORDER BY {order_clause} LIMIT 200;"
                 cur.execute(sql, params)
                 for row in cur.fetchall():
-                    listings.append((*row[:15], _fmt_winning_bid(row[15]), *row[16:]))
+                    base_row = (*row[:15], _fmt_winning_bid(row[15]), *row[16:])
+                    if is_pro:
+                        listings.append(base_row)
+                    else:
+                        # Mask Pro GIS, V12 valuation, and Deal Score fields (indices 17..35)
+                        masked = (
+                            *base_row[:17],
+                            False, "", False, False, "", False,
+                            base_row[22], base_row[23],
+                            None, [], False, None, [],
+                            None, None, False, None, None, "", None,
+                        )
+                        listings.append(masked)
 
             if current_user:
                 cur.execute(
@@ -524,6 +560,7 @@ def dashboard(
             "sort": sort_mode,
             "current_user": current_user,
             "is_pro": is_pro,
+            "pro_gate_triggered": pro_gate_triggered,
             "states_summary": states_summary,
             "counties_summary": counties_summary,
             "listings": listings,
