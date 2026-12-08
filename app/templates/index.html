@@ -339,11 +339,12 @@
             <span>Raw Land Only</span>
           </label>
           <input type="number" name="max_bid_to_fmv_pct" min="1" max="200" step="5" placeholder="Max FMV %" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs w-28" />
+          <input type="number" name="min_deal_score" min="0" max="100" step="5" placeholder="Min score" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs w-28" />
         </div>
       </form>
 
       <div class="space-y-2">
-        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption, r_max_wetland, r_no_flood, r_any_pub, r_raw_only, r_max_fmv_pct in rules %}
+        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption, r_max_wetland, r_no_flood, r_any_pub, r_raw_only, r_max_fmv_pct, r_min_score in rules %}
         <div class="flex items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-sm">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <span class="font-medium">{{ r_name }}</span>
@@ -353,6 +354,9 @@
             {% endif %}
             {% if r_max_bid is not none %}
             <span class="text-xs bg-sky-950 text-sky-300 px-2 py-0.5 rounded">&le; ${{ '{:,.0f}'.format(r_max_bid) }}</span>
+            {% endif %}
+            {% if r_min_score is not none %}
+            <span class="text-xs bg-teal-950 text-teal-300 border border-teal-800 px-2 py-0.5 rounded">Score &ge; {{ r_min_score }}</span>
             {% endif %}
             {% if r_max_wetland is not none %}
             <span class="text-xs bg-amber-950 text-amber-300 px-2 py-0.5 rounded">&le; {{ '{:g}'.format(r_max_wetland) }}% wet</span>

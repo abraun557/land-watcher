@@ -9,6 +9,43 @@ SMTP_URL = os.getenv("SMTP_URL", "").strip()
 TWILIO_URL = os.getenv("TWILIO_URL", "").strip()
 VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "").strip()
 VAPID_SUBJECT = os.getenv("VAPID_SUBJECT", "mailto:admin@example.com").strip()
+BASE_URL = os.getenv("BASE_URL", "http://192.168.100.107:8000").strip().rstrip("/")
+
+DEAL_SCORE_EXPR = """
+    GREATEST(
+        0,
+        LEAST(
+            100,
+            ROUND(
+                (
+                    CASE
+                        WHEN COALESCE((l.metadata->>'in_floodplain')::boolean, FALSE) = TRUE THEN 0
+                        ELSE GREATEST(0, LEAST(30, (100 - COALESCE(NULLIF(l.metadata->>'wetland_pct', '')::numeric, 50)) * 0.30))
+                    END
+                    + CASE WHEN (COALESCE((l.metadata->>'borders_public_land')::boolean, FALSE) = TRUE OR COALESCE((l.metadata->>'borders_mfl')::boolean, FALSE) = TRUE) THEN 25 ELSE 0 END
+                    + CASE WHEN COALESCE((l.metadata->>'has_road_frontage')::boolean, FALSE) = TRUE THEN 15 ELSE 0 END
+                    + CASE
+                        WHEN NULLIF(l.metadata->>'bid_to_fmv_pct', '')::numeric IS NULL THEN 0
+                        WHEN NULLIF(l.metadata->>'bid_to_fmv_pct', '')::numeric <= 50 THEN 15
+                        WHEN NULLIF(l.metadata->>'bid_to_fmv_pct', '')::numeric <= 80 THEN 9
+                        WHEN NULLIF(l.metadata->>'bid_to_fmv_pct', '')::numeric <= 100 THEN 4
+                        ELSE 0
+                    END
+                    + CASE
+                        WHEN COALESCE(l.acreage, NULLIF(l.metadata->>'acres', '')::numeric, 0) >= 10 THEN 10
+                        WHEN COALESCE(l.acreage, NULLIF(l.metadata->>'acres', '')::numeric, 0) >= 2 THEN 5
+                        ELSE 0
+                    END
+                    + CASE
+                        WHEN COALESCE((l.metadata->>'has_improvements')::boolean, FALSE) = TRUE THEN -10
+                        ELSE 5
+                    END
+                )::numeric,
+                0
+            )::int
+        )
+    )
+"""
 
 SOLD_EXPR = (
     "(COALESCE(l.metadata->>'status', '') = 'sold' "
@@ -35,7 +72,8 @@ def ensure_alert_rule_columns(cur) -> None:
             ADD COLUMN IF NOT EXISTS exclude_floodplain BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS require_any_public_access BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS raw_land_only BOOLEAN NOT NULL DEFAULT FALSE,
-            ADD COLUMN IF NOT EXISTS max_bid_to_fmv_pct NUMERIC;
+            ADD COLUMN IF NOT EXISTS max_bid_to_fmv_pct NUMERIC,
+            ADD COLUMN IF NOT EXISTS min_deal_score INTEGER;
         """
     )
 
@@ -105,7 +143,7 @@ def send_test_alert(rule_id: int) -> None:
         target=target,
         title=f"Land Watcher Test: {rule_name}",
         body="Test alert from Land Watcher.",
-        url="http://192.168.100.107:8000",
+        url=BASE_URL,
     )
 
 
@@ -131,7 +169,8 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
             NULLIF(l.metadata->>'wetland_pct', '')::numeric,
             COALESCE((l.metadata->>'in_floodplain')::boolean, FALSE),
             NULLIF(l.metadata->>'floodplain_pct', '')::numeric,
-            COALESCE(l.metadata->'flood_zones', '[]'::jsonb)
+            COALESCE(l.metadata->'flood_zones', '[]'::jsonb),
+            CASE WHEN COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE THEN ({DEAL_SCORE_EXPR}) ELSE NULL END AS deal_score
         FROM alert_rules r
         JOIN listings l
           ON (r.county IS NULL OR LOWER(r.county) = LOWER(l.county))
@@ -189,6 +228,13 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
                    AND (l.metadata->>'bid_to_fmv_pct')::numeric <= r.max_bid_to_fmv_pct
                )
              )
+         AND (
+               r.min_deal_score IS NULL
+               OR (
+                   COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE
+                   AND ({DEAL_SCORE_EXPR}) >= r.min_deal_score
+               )
+             )
         LEFT JOIN alert_deliveries d
           ON d.rule_id = r.id
          AND d.listing_id = l.id
@@ -207,10 +253,12 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
 
     for (
         rule_id, rule_name, channel, target, listing_id, county, title, url,
-        bid, acres, closing_at, borders_public, public_name, borders_mfl, has_road, road_name, wetland_pct, in_floodplain, floodplain_pct, flood_zones
+        bid, acres, closing_at, borders_public, public_name, borders_mfl, has_road, road_name, wetland_pct, in_floodplain, floodplain_pct, flood_zones, deal_score
     ) in matches:
         close_str = closing_at.strftime("Ends %b %d, %I:%M %p") if closing_at else None
         spatial_tags = []
+        if deal_score is not None:
+            spatial_tags.append(f"Score {deal_score}/100")
         if borders_public:
             spatial_tags.append(f"Public Land: {public_name}" if public_name else "Public Land")
         if borders_mfl:
@@ -229,7 +277,7 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
         )
         body = f"{title}\n{details}"
         try:
-            send_notification(channel, target, f"{subject_prefix}: {rule_name}", body, url)
+            send_notification(channel, target, f"{subject_prefix}: {rule_name}", body, f"{BASE_URL}/listing/{listing_id}")
             cur.execute(
                 """
                 INSERT INTO alert_deliveries (rule_id, listing_id, alert_type)

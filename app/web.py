@@ -541,7 +541,7 @@ def dashboard(
                     """
                     SELECT
                         id, name, state, county, max_bid, channel, target, trigger_type, min_acreage,
-                        require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct
+                        require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct, min_deal_score
                     FROM alert_rules
                     WHERE is_active = TRUE AND user_id = %s
                     ORDER BY id DESC;
@@ -1242,6 +1242,7 @@ def create_alert(
     require_any_public_access: str = Form(""),
     raw_land_only: str = Form(""),
     max_bid_to_fmv_pct: str = Form(""),
+    min_deal_score: str = Form(""),
 ):
     max_bid_val = _parse_float(max_bid)
     min_acreage_val = _parse_float(min_acreage)
@@ -1252,6 +1253,7 @@ def create_alert(
         return RedirectResponse(url="/account?billing_error=Pro+plan+required+to+create+automated+alerts", status_code=303)
     max_wetland_val = _parse_float(max_wetland_pct)
     max_fmv_pct_rule_val = _parse_float(max_bid_to_fmv_pct)
+    min_deal_score_val = int(float(min_deal_score)) if min_deal_score.strip() else None
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
             ensure_saas_schema(cur)
@@ -1260,9 +1262,9 @@ def create_alert(
                 """
                 INSERT INTO alert_rules (
                     user_id, name, state, county, max_bid, min_acreage, trigger_type, channel, target,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct
+                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct, min_deal_score
                 )
-                VALUES (%s, %s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, %s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     user["id"],
@@ -1282,6 +1284,7 @@ def create_alert(
                     require_any_public_access == "1",
                     raw_land_only == "1",
                     max_fmv_pct_rule_val,
+                    min_deal_score_val,
                 ),
             )
         conn.commit()
