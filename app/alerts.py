@@ -32,7 +32,8 @@ def ensure_alert_rule_columns(cur) -> None:
             ADD COLUMN IF NOT EXISTS require_road_frontage BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS include_redemption BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS max_wetland_pct NUMERIC,
-            ADD COLUMN IF NOT EXISTS exclude_floodplain BOOLEAN NOT NULL DEFAULT FALSE;
+            ADD COLUMN IF NOT EXISTS exclude_floodplain BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS require_any_public_access BOOLEAN NOT NULL DEFAULT FALSE;
         """
     )
 
@@ -169,6 +170,11 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
                    l.metadata ? 'in_floodplain'
                    AND COALESCE((l.metadata->>'in_floodplain')::boolean, FALSE) = FALSE
                )
+             )
+         AND (
+               NOT COALESCE(r.require_any_public_access, FALSE)
+               OR COALESCE((l.metadata->>'borders_public_land')::boolean, FALSE) = TRUE
+               OR COALESCE((l.metadata->>'borders_mfl')::boolean, FALSE) = TRUE
              )
         LEFT JOIN alert_deliveries d
           ON d.rule_id = r.id

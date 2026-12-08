@@ -282,12 +282,16 @@
             <input type="checkbox" name="exclude_floodplain" value="1" class="accent-cyan-400" />
             <span>No Floodplain</span>
           </label>
+          <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 cursor-pointer">
+            <input type="checkbox" name="require_any_public_access" value="1" class="accent-emerald-400" />
+            <span>Public Land or MFL</span>
+          </label>
           <input type="number" name="max_wetland_pct" min="0" max="100" step="5" placeholder="Max wet %" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs w-28" />
         </div>
       </form>
 
       <div class="space-y-2">
-        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption, r_max_wetland, r_no_flood in rules %}
+        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption, r_max_wetland, r_no_flood, r_any_pub in rules %}
         <div class="flex items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-sm">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <span class="font-medium">{{ r_name }}</span>
@@ -303,6 +307,9 @@
             {% endif %}
             {% if r_no_flood %}
             <span class="text-xs bg-cyan-950 text-cyan-300 px-2 py-0.5 rounded">No Floodplain</span>
+            {% endif %}
+            {% if r_any_pub %}
+            <span class="text-xs bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded">Public Land / MFL</span>
             {% endif %}
             {% if r_public %}
             <span class="text-xs bg-emerald-950 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded">Public Land</span>

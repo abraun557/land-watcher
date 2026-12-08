@@ -245,7 +245,7 @@ def dashboard(
                 """
                 SELECT
                     id, name, state, county, max_bid, channel, target, trigger_type, min_acreage,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain
+                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access
                 FROM alert_rules
                 WHERE is_active = TRUE
                 ORDER BY id DESC;
@@ -857,6 +857,7 @@ def create_alert(
     include_redemption: str = Form(""),
     max_wetland_pct: str = Form(""),
     exclude_floodplain: str = Form(""),
+    require_any_public_access: str = Form(""),
 ):
     max_bid_val = _parse_float(max_bid)
     min_acreage_val = _parse_float(min_acreage)
@@ -868,9 +869,9 @@ def create_alert(
                 """
                 INSERT INTO alert_rules (
                     name, state, county, max_bid, min_acreage, trigger_type, channel, target,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain
+                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access
                 )
-                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     name.strip(),
@@ -886,6 +887,7 @@ def create_alert(
                     include_redemption == "1",
                     max_wetland_val,
                     exclude_floodplain == "1",
+                    require_any_public_access == "1",
                 ),
             )
         conn.commit()
