@@ -31,6 +31,10 @@ WETLAND_ENDPOINTS = [
     "https://dnrmaps.wi.gov/arcgis/rest/services/DW_Map_Dynamic/WT_Wisconsin_Wetland_Inventory_NWI_WTM_Ext_Dynamic_L16/MapServer/8/query",
 ]
 
+FLOODPLAIN_ENDPOINTS = [
+    "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_Flood_Hazard_Reduced_Set_gdb/FeatureServer/0/query",
+]
+
 
 def _esri_geom_to_geojson(geom: dict | None) -> dict | None:
     if not isinstance(geom, dict):
@@ -109,8 +113,13 @@ def _within_meters(cur, parcel_geojson: str, feature_geom: dict, meters: float) 
         return False
 
 
-def _calc_wetland_overlap(cur, parcel_geojson: str, wetland_feats: list[dict]) -> tuple[bool, float | None, list[str]]:
-    geoms = [json.dumps(f["geometry"]) for f in wetland_feats if f.get("geometry")]
+def _calc_polygon_overlap(
+    cur,
+    parcel_geojson: str,
+    feats: list[dict],
+    label_keys: tuple[str, ...],
+) -> tuple[bool, float | None, list[str]]:
+    geoms = [json.dumps(f["geometry"]) for f in feats if f.get("geometry")]
     if not geoms:
         return False, 0.0, []
     try:
@@ -144,8 +153,8 @@ def _calc_wetland_overlap(cur, parcel_geojson: str, wetland_feats: list[dict]) -
             return False, 0.0, []
         pct = float(row[1]) if row[1] is not None else None
         types = sorted({
-            _extract_label(f.get("properties") or {}, ("WETLAND_CLASS_DESC", "CURRENT_WET_CODE"))
-            for f in wetland_feats
+            _extract_label(f.get("properties") or {}, label_keys)
+            for f in feats
         } - {""})
         return True, pct, types
     except Exception:
@@ -159,6 +168,7 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
     mfl_hits = 0
     road_hits = 0
     wetland_hits = 0
+    flood_hits = 0
 
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
@@ -225,7 +235,16 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                 wetland_feats = []
                 for ep in WETLAND_ENDPOINTS:
                     wetland_feats.extend(_query_arcgis_features(client, ep, bbox))
-                has_wetlands, wetland_pct, wetland_types = _calc_wetland_overlap(cur, parcel_geojson, wetland_feats)
+                has_wetlands, wetland_pct, wetland_types = _calc_polygon_overlap(
+                    cur, parcel_geojson, wetland_feats, ("WETLAND_CLASS_DESC", "CURRENT_WET_CODE")
+                )
+
+                flood_feats = []
+                for ep in FLOODPLAIN_ENDPOINTS:
+                    flood_feats.extend(_query_arcgis_features(client, ep, bbox, where="SFHA_TF = 'T'"))
+                in_floodplain, floodplain_pct, flood_zones = _calc_polygon_overlap(
+                    cur, parcel_geojson, flood_feats, ("FLD_ZONE",)
+                )
 
                 patch = {
                     "borders_public_land": borders_public,
@@ -236,6 +255,9 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     "has_wetlands": has_wetlands,
                     "wetland_pct": wetland_pct,
                     "wetland_types": wetland_types,
+                    "in_floodplain": in_floodplain,
+                    "floodplain_pct": floodplain_pct,
+                    "flood_zones": flood_zones,
                     "spatial_checked_at": datetime.now(timezone.utc).isoformat(),
                 }
                 cur.execute(
@@ -257,6 +279,8 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     road_hits += 1
                 if has_wetlands:
                     wetland_hits += 1
+                if in_floodplain:
+                    flood_hits += 1
 
     return {
         "checked": checked,
@@ -264,4 +288,5 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
         "mfl_open": mfl_hits,
         "road_frontage": road_hits,
         "wetlands": wetland_hits,
+        "floodplain": flood_hits,
     }
