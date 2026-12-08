@@ -589,6 +589,11 @@ def map_view(
     max_wetland: str = "",
     no_floodplain: str = "",
 ):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    if not user_is_pro(user):
+        return RedirectResponse(url="/account?billing_error=Pro+plan+required+for+interactive+map", status_code=303)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -619,6 +624,7 @@ def map_view(
 
 @app.get("/api/listings")
 def api_listings(
+    request: Request,
     state: str = "",
     county: str = "",
     q: str = "",
@@ -789,6 +795,7 @@ def api_listings(
 
 @app.get("/api/parcels.geojson")
 def parcels_geojson(
+    request: Request,
     county: str = "",
     q: str = "",
     max_bid: str = "",
@@ -801,6 +808,9 @@ def parcels_geojson(
     max_wetland: str = "",
     no_floodplain: str = "",
 ):
+    user = get_current_user(request)
+    if not user or not user_is_pro(user):
+        return JSONResponse({"error": "Pro plan required"}, status_code=403)
     county = county.strip()
     q = q.strip()
     saved_only = saved.strip() == "1"
