@@ -117,7 +117,7 @@ def _saved_subquery(user: dict | None) -> tuple[str, list]:
         return "FALSE::boolean AS is_saved, ''::text AS notes", []
     return (
         "COALESCE(usp.listing_id IS NOT NULL, FALSE) AS is_saved, COALESCE(usp.notes, '') AS notes",
-        [user["id"]],
+        [],
     )
 
 def _saved_join(user: dict | None) -> tuple[str, list]:
@@ -442,7 +442,7 @@ def dashboard(
                     "metadata->>'bid_display', "
                     "metadata->>'catalog_url', "
                     "metadata->>'lat', metadata->>'lon', "
-                    f"is_saved, notes, {SOLD_EXPR} AS is_sold, metadata->>'winning_bid', "
+                    f"{saved_sel}, {SOLD_EXPR} AS is_sold, metadata->>'winning_bid', "
                     "COALESCE((metadata->>'borders_public_land')::boolean, FALSE), "
                     "COALESCE(metadata->>'public_land_name', ''), "
                     "COALESCE((metadata->>'borders_mfl')::boolean, FALSE), "
@@ -458,7 +458,7 @@ def dashboard(
                     "COALESCE(metadata->'flood_zones', '[]'::jsonb), "
                     "NULLIF(metadata->>'est_fmv', '')::numeric, NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric, COALESCE((metadata->>'has_improvements')::boolean, FALSE), NULLIF(metadata->>'improvement_value', '')::numeric, NULLIF(metadata->>'annual_tax', '')::numeric, COALESCE(metadata->>'prop_class_label', ''), "
                     f"{DEAL_SCORE_EXPR} AS deal_score "
-                    "FROM listings WHERE 1=1"
+                    f"FROM listings{saved_join_sql} WHERE 1=1"
                 )
                 params = [*saved_sel_params, *saved_join_params]
                 if state:
