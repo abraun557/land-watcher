@@ -195,7 +195,7 @@
             <td class="px-4 py-3 font-medium text-emerald-400 whitespace-nowrap">{{ cty }}</td>
             {% endif %}
             <td class="px-4 py-3">
-              <a href="{{ catalog_url or url }}" target="_blank" class="hover:underline text-slate-100">{{ title }}</a>
+              <a href="/listing/{{ id }}" class="hover:underline text-slate-100 font-medium">{{ title }}</a>
               <div class="flex flex-wrap items-center gap-1.5 mt-1">
                 {% if is_sold %}
                 <span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">

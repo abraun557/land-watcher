@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ p.title }} — Land Watcher</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    @media print {
+      body { background: #fff !important; color: #0f172a !important; }
+      header, .no-print { display: none !important; }
+      .print-card { background: #fff !important; border-color: #cbd5e1 !important; color: #0f172a !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <header class="border-b border-slate-800 bg-slate-900/85 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <a href="/" class="text-sm font-semibold text-teal-400 hover:text-teal-300 whitespace-nowrap">← Parcels</a>
+        <span class="text-slate-700">/</span>
+        <span class="text-sm text-slate-300 truncate">{{ p.county }} County, {{ p.state }}</span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="starBtn" type="button" onclick="toggleSave()" data-saved="{{ '1' if p.is_saved else '0' }}" class="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-medium {{ 'text-amber-400' if p.is_saved else 'text-slate-300' }}">
+          {{ '★ Saved' if p.is_saved else '☆ Save' }}
+        </button>
+        <button type="button" onclick="window.print()" class="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-300">
+          Print
+        </button>
+        <a href="{{ p.catalog_url or p.url }}" target="_blank" rel="noopener" class="px-3 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold">
+          Source Listing ↗
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+    <!-- Title & Status -->
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div class="space-y-1.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">{{ p.county }}, {{ p.state }}</span>
+          <span class="text-xs px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">{{ p.platform_name }}</span>
+          {% if p.parcel_id %}
+          <span class="text-xs font-mono px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-800">PIN {{ p.parcel_id }}</span>
+          {% endif %}
+          {% if p.is_sold %}
+          <span class="text-xs font-semibold uppercase px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">Sold{% if p.winning_bid %} {{ p.winning_bid }}{% endif %}</span>
+          {% endif %}
+          {% if p.is_redemption %}
+          <span class="text-xs font-semibold uppercase px-2 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">Redemption{% if p.redemption_deadline %} · {{ p.redemption_deadline }}{% endif %}</span>
+          {% endif %}
+        </div>
+        <h1 class="text-2xl font-bold tracking-tight text-white">{{ p.title }}</h1>
+      </div>
+
+      {% if p.spatial_checked and p.deal_score is not none %}
+      <div class="print-card px-4 py-2.5 rounded-xl border {% if p.deal_score >= 70 %}bg-teal-950/60 border-teal-700 text-teal-300{% elif p.deal_score >= 45 %}bg-sky-950/60 border-sky-800 text-sky-300{% else %}bg-slate-900 border-slate-800 text-slate-300{% endif %} text-right">
+        <div class="text-[11px] uppercase tracking-wider opacity-80">Deal Score</div>
+        <div class="text-3xl font-bold leading-none mt-0.5">{{ p.deal_score }}<span class="text-sm font-normal opacity-60">/100</span></div>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Key Metrics -->
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Min Bid</div>
+        <div class="text-lg font-semibold text-white mt-0.5">{{ p.bid_display }}</div>
+      </div>
+      <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Acreage</div>
+        <div class="text-lg font-semibold text-white mt-0.5">{{ p.acres_display }}</div>
+      </div>
+      <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Est. FMV</div>
+        <div class="text-lg font-semibold text-white mt-0.5">{{ p.fmv_display }}</div>
+      </div>
+      <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Bid / FMV</div>
+        <div class="text-lg font-semibold {% if p.bid_to_fmv_pct is not none and p.bid_to_fmv_pct <= 50 %}text-emerald-400{% else %}text-white{% endif %} mt-0.5">
+          {% if p.bid_to_fmv_pct is not none %}{{ "%.0f%%"|format(p.bid_to_fmv_pct) }}{% else %}—{% endif %}
+        </div>
+      </div>
+      <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Annual Tax</div>
+        <div class="text-lg font-semibold text-white mt-0.5">{{ p.tax_display }}</div>
+      </div>
+      <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Closing</div>
+        <div class="text-sm font-semibold text-white mt-1">{{ p.closing_display }}</div>
+      </div>
+    </div>
+
+    <!-- Map + Due Diligence Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Map -->
+      <div class="lg:col-span-2 space-y-3">
+        <div class="print-card bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          {% if p.boundary_geojson or (p.lat is not none and p.lon is not none) %}
+          <div id="parcelMap" class="w-full h-[420px] bg-slate-900"></div>
+          {% else %}
+          <div class="w-full h-[260px] flex items-center justify-center text-sm text-slate-500">
+            No parcel geometry geocoded yet.
+          </div>
+          {% endif %}
+          {% if p.lat is not none and p.lon is not none %}
+          <div class="no-print px-4 py-2.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-mono text-slate-400">{{ "%.5f"|format(p.lat) }}, {{ "%.5f"|format(p.lon) }}</span>
+            <div class="flex flex-wrap items-center gap-3">
+              <a href="https://www.google.com/maps/search/?api=1&query={{ p.lat }},{{ p.lon }}" target="_blank" rel="noopener" class="text-teal-400 hover:text-teal-300">Google Maps ↗</a>
+              <a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={{ p.lat }},{{ p.lon }}" target="_blank" rel="noopener" class="text-teal-400 hover:text-teal-300">Street View ↗</a>
+              <a href="/map?lat={{ p.lat }}&lon={{ p.lon }}&zoom=15" class="text-teal-400 hover:text-teal-300">Full Map ↗</a>
+            </div>
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- 6-Layer GIS Breakdown -->
+        <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <h2 class="text-sm font-semibold text-white mb-3">GIS Due Diligence</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+              <div class="text-xs text-slate-400">Wetlands</div>
+              <div class="font-medium mt-0.5 {% if p.wetland_pct is not none and p.wetland_pct <= 15 %}text-emerald-400{% elif p.wetland_pct is not none and p.wetland_pct >= 50 %}text-amber-400{% else %}text-slate-200{% endif %}">
+                {% if p.wetland_pct is not none %}{{ "%.0f%%"|format(p.wetland_pct) }} wetland{% if p.wetland_types %} · {{ p.wetland_types }}{% endif %}{% else %}Not checked{% endif %}
+              </div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+              <div class="text-xs text-slate-400">FEMA Floodplain</div>
+              <div class="font-medium mt-0.5 {% if p.in_floodplain %}text-rose-400{% elif p.spatial_checked %}text-emerald-400{% else %}text-slate-400{% endif %}">
+                {% if p.in_floodplain %}In Floodplain{% if p.floodplain_pct %} ({{ "%.0f%%"|format(p.floodplain_pct) }}){% endif %}{% if p.flood_zones %} · {{ p.flood_zones }}{% endif %}{% elif p.spatial_checked %}Clear{% else %}Not checked{% endif %}
+              </div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+              <div class="text-xs text-slate-400">Public Land / MFL</div>
+              <div class="font-medium mt-0.5 {% if p.borders_public or p.borders_mfl %}text-emerald-400{% else %}text-slate-300{% endif %}">
+                {% if p.borders_public %}Borders {{ p.public_name or 'Public Land' }}{% endif %}
+                {% if p.borders_public and p.borders_mfl %} · {% endif %}
+                {% if p.borders_mfl %}Borders MFL Open{% endif %}
+                {% if not p.borders_public and not p.borders_mfl %}{% if p.spatial_checked %}None adjacent{% else %}Not checked{% endif %}{% endif %}
+              </div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+              <div class="text-xs text-slate-400">Road Access</div>
+              <div class="font-medium mt-0.5 {% if p.has_road %}text-sky-400{% elif p.spatial_checked %}text-amber-400{% else %}text-slate-400{% endif %}">
+                {% if p.has_road %}{{ p.road_name or 'Road frontage detected' }}{% elif p.spatial_checked %}No public road detected{% else %}Not checked{% endif %}
+              </div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+              <div class="text-xs text-slate-400">Improvements</div>
+              <div class="font-medium mt-0.5 {% if p.has_improvements %}text-amber-400{% else %}text-emerald-400{% endif %}">
+                {% if p.has_improvements %}Improved ({{ p.improvement_display }}){% else %}Raw / Unimproved{% endif %}
+              </div>
+            </div>
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+              <div class="text-xs text-slate-400">Property Class</div>
+              <div class="font-medium text-slate-200 mt-0.5">{{ p.prop_class_label or '—' }}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Deal Score Breakdown + Notes + Metadata -->
+      <div class="space-y-6">
+        {% if p.score_breakdown %}
+        <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-semibold text-white">Score Breakdown</h2>
+            <span class="text-xs font-mono text-teal-400">{{ p.deal_score }} / 100</span>
+          </div>
+          <div class="space-y-2 text-xs">
+            {% for label, pts, max_pts in p.score_breakdown %}
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-slate-300">{{ label }}</span>
+              <span class="font-mono {% if pts > 0 %}text-emerald-400{% elif pts < 0 %}text-rose-400{% else %}text-slate-500{% endif %}">
+                {% if pts > 0 %}+{{ pts }}{% else %}{{ pts }}{% endif %}{% if max_pts %} / {{ max_pts }}{% endif %}
+              </span>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+
+        <!-- Private Notes -->
+        <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h2 class="text-sm font-semibold text-white">Notes</h2>
+            <span id="noteStatus" class="text-xs text-slate-400"></span>
+          </div>
+          {% if user %}
+          <textarea id="notesInput" rows="5" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-sm text-slate-100 focus:outline-none focus:border-teal-500" placeholder="Zoning, utilities, access, bid cap...">{{ p.notes }}</textarea>
+          <button type="button" onclick="saveNotes()" class="no-print mt-2 w-full bg-slate-800 hover:bg-teal-500 hover:text-slate-950 text-slate-100 text-xs font-semibold py-2 rounded-lg border border-slate-700 transition">
+            Save Notes
+          </button>
+          {% else %}
+          <a href="/login" class="text-xs text-teal-400 hover:underline">Sign in to save notes</a>
+          {% endif %}
+        </div>
+
+        <!-- Source Metadata -->
+        {% if p.extra_meta %}
+        <div class="print-card bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <h2 class="text-sm font-semibold text-white mb-2.5">Details</h2>
+          <dl class="space-y-1.5 text-xs">
+            {% for k, v in p.extra_meta %}
+            <div class="flex justify-between gap-3 border-b border-slate-800/60 pb-1">
+              <dt class="text-slate-400 capitalize">{{ k }}</dt>
+              <dd class="text-slate-200 text-right font-mono break-all">{{ v }}</dd>
+            </div>
+            {% endfor %}
+          </dl>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const listingId = {{ p.id }};
+    const boundaryGeoJSON = {{ p.boundary_geojson | safe if p.boundary_geojson else 'null' }};
+    const lat = {{ p.lat if p.lat is not none else 'null' }};
+    const lon = {{ p.lon if p.lon is not none else 'null' }};
+
+    if (document.getElementById('parcelMap')) {
+      const map = L.map('parcelMap', { zoomControl: true });
+      const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        attribution: 'Esri',
+        maxZoom: 19
+      });
+      const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: 'OSM',
+        maxZoom: 19
+      });
+      sat.addTo(map);
+      L.control.layers({ 'Satellite': sat, 'Street': osm }).addTo(map);
+
+      if (boundaryGeoJSON) {
+        const layer = L.geoJSON(boundaryGeoJSON, {
+          style: { color: '#2dd4bf', weight: 2.5, fillColor: '#14b8a6', fillOpacity: 0.25 }
+        }).addTo(map);
+        map.fitBounds(layer.getBounds(), { padding: [28, 28], maxZoom: 17 });
+      } else if (lat !== null && lon !== null) {
+        map.setView([lat, lon], 15);
+        L.marker([lat, lon]).addTo(map);
+      }
+    }
+
+    async function toggleSave() {
+      const btn = document.getElementById('starBtn');
+      const nextSaved = btn.dataset.saved !== '1';
+      const res = await fetch(`/api/listings/${listingId}/watchlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_saved: nextSaved })
+      });
+      if (res.status === 401) { window.location.href = '/login'; return; }
+      const data = await res.json();
+      if (data.ok) {
+        btn.dataset.saved = data.is_saved ? '1' : '0';
+        btn.textContent = data.is_saved ? '★ Saved' : '☆ Save';
+        btn.classList.toggle('text-amber-400', data.is_saved);
+        btn.classList.toggle('text-slate-300', !data.is_saved);
+      }
+    }
+
+    async function saveNotes() {
+      const notes = document.getElementById('notesInput').value;
+      const status = document.getElementById('noteStatus');
+      status.textContent = 'Saving...';
+      const res = await fetch(`/api/listings/${listingId}/watchlist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_saved: true, notes })
+      });
+      if (res.status === 401) { window.location.href = '/login'; return; }
+      const data = await res.json();
+      if (data.ok) {
+        status.textContent = 'Saved';
+        const btn = document.getElementById('starBtn');
+        btn.dataset.saved = '1';
+        btn.textContent = '★ Saved';
+        btn.classList.add('text-amber-400');
+        btn.classList.remove('text-slate-300');
+        setTimeout(() => { status.textContent = ''; }, 2000);
+      } else {
+        status.textContent = 'Error';
+      }
+    }
+  </script>
+</body>
+</html>

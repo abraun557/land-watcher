@@ -1445,3 +1445,145 @@ def admin_source_toggle(request: Request, source_id: int):
     slug, new_state = row
     state_label = "enabled" if new_state else "disabled"
     return RedirectResponse(url=f"/admin/sources?msg={slug}+{state_label}", status_code=303)
+
+
+@app.get("/listing/{listing_id}")
+def listing_detail_page(request: Request, listing_id: int):
+    user = get_current_user(request)
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            ensure_saas_schema(cur)
+            saved_join = ""
+            params = [listing_id]
+            saved_cols = "FALSE AS is_saved, '' AS user_notes"
+            if user:
+                saved_join = "LEFT JOIN user_saved_parcels usp ON usp.listing_id = l.id AND usp.user_id = %s"
+                saved_cols = "(usp.listing_id IS NOT NULL) AS is_saved, COALESCE(usp.notes, '') AS user_notes"
+                params = [user["id"], listing_id]
+
+            cur.execute(
+                f"""
+                SELECT
+                    l.id,
+                    l.state,
+                    l.county,
+                    l.title,
+                    l.parcel_id,
+                    l.acreage,
+                    l.min_bid,
+                    l.closing_at,
+                    l.url,
+                    l.metadata,
+                    s.platform_name,
+                    ST_Y(l.location::geometry) AS lat,
+                    ST_X(l.location::geometry) AS lon,
+                    ST_AsGeoJSON(l.boundary) AS boundary_geojson,
+                    {saved_cols},
+                    ({DEAL_SCORE_EXPR}) AS deal_score
+                FROM listings l
+                JOIN sources s ON s.id = l.source_id
+                {saved_join}
+                WHERE l.id = %s;
+                """,
+                params,
+            )
+            row = cur.fetchone()
+
+    if not row:
+        return RedirectResponse(url="/", status_code=303)
+
+    meta = row[9] or {}
+    acreage = float(row[5]) if row[5] is not None else (float(meta["acres"]) if str(meta.get("acres", "")).replace(".", "", 1).isdigit() else None)
+    min_bid = float(row[6]) if row[6] is not None else None
+    est_fmv = float(meta["est_fmv"]) if meta.get("est_fmv") not in (None, "") else None
+    bid_to_fmv_pct = float(meta["bid_to_fmv_pct"]) if meta.get("bid_to_fmv_pct") not in (None, "") else None
+    annual_tax = float(meta["annual_tax"]) if meta.get("annual_tax") not in (None, "") else None
+    improvement_value = float(meta["improvement_value"]) if meta.get("improvement_value") not in (None, "") else None
+    wetland_pct = float(meta["wetland_pct"]) if meta.get("wetland_pct") not in (None, "") else None
+    floodplain_pct = float(meta["floodplain_pct"]) if meta.get("floodplain_pct") not in (None, "") else None
+
+    in_floodplain = bool(meta.get("in_floodplain"))
+    borders_public = bool(meta.get("borders_public"))
+    borders_mfl = bool(meta.get("borders_mfl"))
+    has_road = bool(meta.get("has_road"))
+    has_improvements = bool(meta.get("has_improvements"))
+    spatial_checked = bool(meta.get("spatial_checked"))
+
+    score_breakdown = []
+    if spatial_checked:
+        upland_pts = 0 if in_floodplain else round(max(0.0, min(30.0, (100.0 - (wetland_pct if wetland_pct is not None else 50.0)) * 0.30)))
+        pub_pts = 25 if (borders_public or borders_mfl) else 0
+        road_pts = 15 if has_road else 0
+        if bid_to_fmv_pct is None:
+            fmv_pts = 0
+        elif bid_to_fmv_pct <= 50:
+            fmv_pts = 15
+        elif bid_to_fmv_pct <= 80:
+            fmv_pts = 9
+        elif bid_to_fmv_pct <= 100:
+            fmv_pts = 4
+        else:
+            fmv_pts = 0
+        ac = acreage or 0
+        ac_pts = 10 if ac >= 10 else (5 if ac >= 2 else 0)
+        imp_pts = -10 if has_improvements else 5
+        score_breakdown = [
+            ("Dry Upland / Floodplain", upland_pts, 30),
+            ("Public Land / MFL Access", pub_pts, 25),
+            ("Road Frontage", road_pts, 15),
+            ("Bid-to-FMV Discount", fmv_pts, 15),
+            ("Acreage", ac_pts, 10),
+            ("Raw Land Bonus", imp_pts, 5),
+        ]
+
+    extra_keys = ("sale_type", "municipality", "raw_tax_key", "appraisal_year", "auction_id", "lot_number", "zoning")
+    extra_meta = [(k.replace("_", " "), meta[k]) for k in extra_keys if meta.get(k) not in (None, "")]
+
+    p = {
+        "id": row[0],
+        "state": (row[1] or "").strip(),
+        "county": row[2],
+        "title": row[3],
+        "parcel_id": row[4],
+        "acres_display": f"{acreage:.2f} ac" if acreage is not None else "—",
+        "bid_display": f"${min_bid:,.0f}" if min_bid is not None else "—",
+        "fmv_display": f"${est_fmv:,.0f}" if est_fmv is not None else "—",
+        "bid_to_fmv_pct": bid_to_fmv_pct,
+        "tax_display": "Exempt ($0)" if annual_tax == 0 else (f"${annual_tax:,.0f}/yr" if annual_tax is not None else "—"),
+        "improvement_display": f"${improvement_value:,.0f}" if improvement_value is not None else "Yes",
+        "closing_display": row[7].strftime("%b %d, %Y %I:%M %p") if row[7] else "Open / OTC",
+        "url": row[8],
+        "catalog_url": meta.get("catalog_url"),
+        "platform_name": row[10],
+        "lat": row[11],
+        "lon": row[12],
+        "boundary_geojson": row[13],
+        "is_saved": row[14],
+        "notes": row[15],
+        "deal_score": row[16],
+        "is_sold": bool(meta.get("is_sold")),
+        "winning_bid": meta.get("winning_bid"),
+        "is_redemption": bool(meta.get("is_redemption")),
+        "redemption_deadline": meta.get("redemption_deadline"),
+        "spatial_checked": spatial_checked,
+        "wetland_pct": wetland_pct,
+        "wetland_types": meta.get("wetland_types"),
+        "in_floodplain": in_floodplain,
+        "floodplain_pct": floodplain_pct,
+        "flood_zones": meta.get("flood_zones"),
+        "borders_public": borders_public,
+        "public_name": meta.get("public_name"),
+        "borders_mfl": borders_mfl,
+        "has_road": has_road,
+        "road_name": meta.get("road_name"),
+        "has_improvements": has_improvements,
+        "prop_class_label": meta.get("prop_class_label"),
+        "score_breakdown": score_breakdown,
+        "extra_meta": extra_meta,
+    }
+
+    return templates.TemplateResponse(
+        request,
+        "listing_detail.html",
+        {"p": p, "user": user},
+    )
