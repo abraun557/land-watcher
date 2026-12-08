@@ -18,11 +18,6 @@ celery_app.conf.beat_schedule = {
         "schedule": 1800.0,
         "args": ("wi_surplus",),
     },
-    "scrape-wi-dane-every-6-hours": {
-        "task": "app.tasks.scrape_source",
-        "schedule": crontab(minute=15, hour="*/6"),
-        "args": ("wi_dane",),
-    },
     "scrape-wi-dor-daily": {
         "task": "app.tasks.scrape_source",
         "schedule": crontab(minute=0, hour=6),
@@ -57,5 +52,15 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.scrape_source",
         "schedule": crontab(minute=35, hour=6),
         "args": ("wi_ashland_pdf",),
+    },
+    "scrape-wi-marinette-pdf-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=40, hour=6),
+        "args": ("wi_marinette_pdf",),
+    },
+    "scrape-wi-chippewa-pdf-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=45, hour=6),
+        "args": ("wi_chippewa_pdf",),
     },
 }
