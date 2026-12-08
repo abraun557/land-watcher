@@ -33,7 +33,9 @@ def ensure_alert_rule_columns(cur) -> None:
             ADD COLUMN IF NOT EXISTS include_redemption BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS max_wetland_pct NUMERIC,
             ADD COLUMN IF NOT EXISTS exclude_floodplain BOOLEAN NOT NULL DEFAULT FALSE,
-            ADD COLUMN IF NOT EXISTS require_any_public_access BOOLEAN NOT NULL DEFAULT FALSE;
+            ADD COLUMN IF NOT EXISTS require_any_public_access BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS raw_land_only BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS max_bid_to_fmv_pct NUMERIC;
         """
     )
 
@@ -175,6 +177,17 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
                NOT COALESCE(r.require_any_public_access, FALSE)
                OR COALESCE((l.metadata->>'borders_public_land')::boolean, FALSE) = TRUE
                OR COALESCE((l.metadata->>'borders_mfl')::boolean, FALSE) = TRUE
+             )
+         AND (
+               NOT COALESCE(r.raw_land_only, FALSE)
+               OR COALESCE((l.metadata->>'has_improvements')::boolean, FALSE) = FALSE
+             )
+         AND (
+               r.max_bid_to_fmv_pct IS NULL
+               OR (
+                   NULLIF(l.metadata->>'bid_to_fmv_pct', '') IS NOT NULL
+                   AND (l.metadata->>'bid_to_fmv_pct')::numeric <= r.max_bid_to_fmv_pct
+               )
              )
         LEFT JOIN alert_deliveries d
           ON d.rule_id = r.id

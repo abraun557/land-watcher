@@ -305,7 +305,7 @@ def dashboard(
                 """
                 SELECT
                     id, name, state, county, max_bid, channel, target, trigger_type, min_acreage,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access
+                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct
                 FROM alert_rules
                 WHERE is_active = TRUE
                 ORDER BY id DESC;
@@ -963,10 +963,13 @@ def create_alert(
     max_wetland_pct: str = Form(""),
     exclude_floodplain: str = Form(""),
     require_any_public_access: str = Form(""),
+    raw_land_only: str = Form(""),
+    max_bid_to_fmv_pct: str = Form(""),
 ):
     max_bid_val = _parse_float(max_bid)
     min_acreage_val = _parse_float(min_acreage)
     max_wetland_val = _parse_float(max_wetland_pct)
+    max_fmv_pct_rule_val = _parse_float(max_bid_to_fmv_pct)
     with psycopg.connect(DATABASE_URL) as conn:
         with conn.cursor() as cur:
             ensure_alert_rule_columns(cur)
@@ -974,9 +977,9 @@ def create_alert(
                 """
                 INSERT INTO alert_rules (
                     name, state, county, max_bid, min_acreage, trigger_type, channel, target,
-                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access
+                    require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct
                 )
-                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     name.strip(),
@@ -993,6 +996,8 @@ def create_alert(
                     max_wetland_val,
                     exclude_floodplain == "1",
                     require_any_public_access == "1",
+                    raw_land_only == "1",
+                    max_fmv_pct_rule_val,
                 ),
             )
         conn.commit()
