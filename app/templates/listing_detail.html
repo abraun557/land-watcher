@@ -107,13 +107,19 @@
             No parcel geometry geocoded yet.
           </div>
           {% endif %}
-          {% if p.lat is not none and p.lon is not none %}
+          {% if (p.lat is not none and p.lon is not none) or p.portal_links %}
           <div class="no-print px-4 py-2.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            {% if p.lat is not none and p.lon is not none %}
             <span class="font-mono text-slate-400">{{ "%.5f"|format(p.lat) }}, {{ "%.5f"|format(p.lon) }}</span>
+            {% else %}
+            <span class="text-slate-500">Not geocoded</span>
+            {% endif %}
             <div class="flex flex-wrap items-center gap-3">
+              {% if p.lat is not none and p.lon is not none %}
               <a href="https://www.google.com/maps/search/?api=1&query={{ p.lat }},{{ p.lon }}" target="_blank" rel="noopener" class="text-teal-400 hover:text-teal-300">Google Maps ↗</a>
               <a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint={{ p.lat }},{{ p.lon }}" target="_blank" rel="noopener" class="text-teal-400 hover:text-teal-300">Street View ↗</a>
               <a href="/map?lat={{ p.lat }}&lon={{ p.lon }}&zoom=15" class="text-teal-400 hover:text-teal-300">Full Map ↗</a>
+              {% endif %}
               {% for link in p.portal_links %}
               <a href="{{ link.url }}" target="_blank" rel="noopener" class="text-emerald-400 hover:text-emerald-300 font-medium">{{ link.label }} ↗</a>
               {% endfor %}
