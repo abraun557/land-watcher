@@ -1,4 +1,4 @@
-﻿import os
+import os
 from celery import Celery
 from celery.schedules import crontab
 
@@ -47,6 +47,11 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.scrape_source",
         "schedule": crontab(minute=30, hour=6),
         "args": ("wi_sawyer_pdf",),
+    },
+    "enrich-spatial-every-15-min": {
+        "task": "app.tasks.enrich_spatial_parcels",
+        "schedule": 900.0,
+        "args": (100, False),
     },
     "scrape-wi-ashland-pdf-daily": {
         "task": "app.tasks.scrape_source",

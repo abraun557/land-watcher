@@ -380,3 +380,12 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
         print(f"[alerts] Post-geocode dispatch failed: {exc}")
 
     return {"checked": checked, "geocoded": geocoded, "spatial": spatial_stats, "alerts_sent": alerts_sent}
+
+
+@celery_app.task
+def enrich_spatial_parcels(limit: int = 100, force: bool = False) -> dict:
+    """Enrich unchecked WI parcels with DNR public land and TIGERweb road frontage, then dispatch alerts."""
+    result = tag_parcels_spatial(limit=limit, force=force)
+    alerts_sent = dispatch_alerts() if result.get("checked", 0) > 0 else 0
+    result["alerts_sent"] = alerts_sent
+    return result

@@ -145,7 +145,7 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                             public_name = _extract_label(
                                 feat.get("properties") or {},
                                 ("PROP_NAME_LABEL", "FR_PROP_NAME", "PROP_NAME", "PROPERTY_NAME", "PROJECT_NAME", "UNIT_NAME", "OWNER_TYPE", "MANAGER"),
-                            )
+                            ) or "Public Land"
                             break
                     if borders_public:
                         break
