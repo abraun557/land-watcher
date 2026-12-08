@@ -202,7 +202,8 @@ def dashboard(
                     "COALESCE(metadata->'wetland_types', '[]'::jsonb), "
                     "COALESCE((metadata->>'in_floodplain')::boolean, FALSE), "
                     "NULLIF(metadata->>'floodplain_pct', '')::numeric, "
-                    "COALESCE(metadata->'flood_zones', '[]'::jsonb) "
+                    "COALESCE(metadata->'flood_zones', '[]'::jsonb), "
+                    "NULLIF(metadata->>'est_fmv', '')::numeric, NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric, COALESCE((metadata->>'has_improvements')::boolean, FALSE), NULLIF(metadata->>'improvement_value', '')::numeric, NULLIF(metadata->>'annual_tax', '')::numeric, COALESCE(metadata->>'prop_class_label', '') "
                     "FROM listings WHERE 1=1"
                 )
                 params = []
@@ -385,7 +386,8 @@ def api_listings(
         "COALESCE(metadata->'wetland_types', '[]'::jsonb), "
         "COALESCE((metadata->>'in_floodplain')::boolean, FALSE), "
         "NULLIF(metadata->>'floodplain_pct', '')::numeric, "
-        "COALESCE(metadata->'flood_zones', '[]'::jsonb) "
+        "COALESCE(metadata->'flood_zones', '[]'::jsonb), "
+        "NULLIF(metadata->>'est_fmv', '')::numeric, NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric, COALESCE((metadata->>'has_improvements')::boolean, FALSE), NULLIF(metadata->>'improvement_value', '')::numeric, NULLIF(metadata->>'annual_tax', '')::numeric, COALESCE(metadata->>'prop_class_label', '') "
         "FROM listings WHERE 1=1"
     )
     params: list = []
@@ -444,7 +446,7 @@ def api_listings(
         lid, st, cty, title, pin, url, acres_num, bid_num, bid_disp, assessed,
         lat, lon, is_saved, notes, is_sold, winning_bid,
         borders_public, public_name, borders_mfl, has_road, road_name,
-        spatial_checked, is_redemption, redemption_deadline, closing_at, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones) in rows:
+        spatial_checked, is_redemption, redemption_deadline, closing_at, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones, est_fmv, bid_to_fmv_pct, has_improvements, improvement_value, annual_tax, prop_class_label) in rows:
         items.append(
             {
                 "id": lid,
@@ -477,6 +479,12 @@ def api_listings(
                 "in_floodplain": bool(in_floodplain),
                 "floodplain_pct": float(floodplain_pct) if floodplain_pct is not None else None,
                 "flood_zones": flood_zones or [],
+                "est_fmv": float(est_fmv) if est_fmv is not None else None,
+                "bid_to_fmv_pct": float(bid_to_fmv_pct) if bid_to_fmv_pct is not None else None,
+                "has_improvements": bool(has_improvements),
+                "improvement_value": float(improvement_value) if improvement_value is not None else None,
+                "annual_tax": float(annual_tax) if annual_tax is not None else None,
+                "prop_class_label": prop_class_label or "",
             }
         )
     return JSONResponse({"count": len(items), "listings": items})
@@ -529,7 +537,8 @@ def parcels_geojson(
         "COALESCE(metadata->'wetland_types', '[]'::jsonb), "
         "COALESCE((metadata->>'in_floodplain')::boolean, FALSE), "
         "NULLIF(metadata->>'floodplain_pct', '')::numeric, "
-        "COALESCE(metadata->'flood_zones', '[]'::jsonb) "
+        "COALESCE(metadata->'flood_zones', '[]'::jsonb), "
+        "NULLIF(metadata->>'est_fmv', '')::numeric, NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric, COALESCE((metadata->>'has_improvements')::boolean, FALSE), NULLIF(metadata->>'improvement_value', '')::numeric, NULLIF(metadata->>'annual_tax', '')::numeric, COALESCE(metadata->>'prop_class_label', '') "
         "FROM listings WHERE location IS NOT NULL"
     )
     params: list = []
@@ -572,7 +581,7 @@ def parcels_geojson(
         lid, cty, title, url, acres, bid, assessed, lon, lat, boundary_json,
         is_saved, notes, is_sold, winning_bid,
         borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked,
-        is_redemption, redemption_deadline, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones) in rows:
+        is_redemption, redemption_deadline, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones, est_fmv, bid_to_fmv_pct, has_improvements, improvement_value, annual_tax, prop_class_label) in rows:
         if lon is None or lat is None:
             continue
         geom = json.loads(boundary_json) if boundary_json else {
@@ -610,6 +619,12 @@ def parcels_geojson(
                     "in_floodplain": bool(in_floodplain),
                     "floodplain_pct": float(floodplain_pct) if floodplain_pct is not None else None,
                     "flood_zones": flood_zones or [],
+                    "est_fmv": float(est_fmv) if est_fmv is not None else None,
+                    "bid_to_fmv_pct": float(bid_to_fmv_pct) if bid_to_fmv_pct is not None else None,
+                    "has_improvements": bool(has_improvements),
+                    "improvement_value": float(improvement_value) if improvement_value is not None else None,
+                    "annual_tax": float(annual_tax) if annual_tax is not None else None,
+                    "prop_class_label": prop_class_label or "",
                 },
             }
         )
@@ -662,6 +677,11 @@ def export_watchlist_csv():
                     COALESCE(metadata->>'wetland_pct', ''),
                     COALESCE(metadata->>'in_floodplain', ''),
                     COALESCE(metadata->>'floodplain_pct', ''),
+                    COALESCE(metadata->>'est_fmv', ''),
+                    COALESCE(metadata->>'bid_to_fmv_pct', ''),
+                    COALESCE(metadata->>'improvement_value', ''),
+                    COALESCE(metadata->>'annual_tax', ''),
+                    COALESCE(metadata->>'prop_class_label', ''),
                     COALESCE(metadata->>'catalog_url', url, ''),
                     COALESCE(notes, '')
                 FROM listings
@@ -748,6 +768,11 @@ def export_watchlist_kml():
                     COALESCE((metadata->>'in_floodplain')::boolean, FALSE),
                     NULLIF(metadata->>'floodplain_pct', '')::numeric,
                     COALESCE(metadata->'flood_zones', '[]'::jsonb),
+                    NULLIF(metadata->>'est_fmv', '')::numeric,
+                    NULLIF(metadata->>'bid_to_fmv_pct', '')::numeric,
+                    NULLIF(metadata->>'improvement_value', '')::numeric,
+                    NULLIF(metadata->>'annual_tax', '')::numeric,
+                    COALESCE(metadata->>'prop_class_label', ''),
                     ST_AsKML(COALESCE(boundary, location::geometry))
                 FROM listings
                 WHERE is_saved = TRUE
@@ -758,7 +783,7 @@ def export_watchlist_kml():
             rows = cur.fetchall()
 
     placemarks: list[str] = []
-    for county, pin, title, acres, bid, assessed, closing_at, url, notes, wetland_pct, in_floodplain, floodplain_pct, flood_zones, kml_geom in rows:
+    for county, pin, title, acres, bid, assessed, closing_at, url, notes, wetland_pct, in_floodplain, floodplain_pct, flood_zones, est_fmv, bid_to_fmv_pct, improvement_value, annual_tax, prop_class_label, kml_geom in rows:
         details = [f"<b>County:</b> {xml_escape(county)}"]
         if pin:
             details.append(f"<b>PIN:</b> {xml_escape(pin)}")
@@ -776,6 +801,17 @@ def export_watchlist_kml():
             fp_pct = f"{round(float(floodplain_pct))}%" if floodplain_pct is not None else "Yes"
             zones = f" (Zone {xml_escape(', '.join(flood_zones))})" if flood_zones else ""
             details.append(f"<b>Floodplain:</b> {fp_pct}{zones}")
+        if est_fmv is not None:
+            fmv_str = f"${round(float(est_fmv)):,}"
+            if bid_to_fmv_pct is not None:
+                fmv_str += f" ({bid_to_fmv_pct}% of FMV)"
+            details.append(f"<b>Est. FMV:</b> {fmv_str}")
+        if improvement_value is not None and float(improvement_value) > 0:
+            details.append(f"<b>Improvements:</b> ${round(float(improvement_value)):,}")
+        if annual_tax is not None:
+            details.append(f"<b>Annual Tax:</b> ${float(annual_tax):,.2f}")
+        if prop_class_label:
+            details.append(f"<b>Class:</b> {xml_escape(prop_class_label)}")
         if notes:
             details.append(f"<b>Notes:</b> {xml_escape(notes)}")
         if url:

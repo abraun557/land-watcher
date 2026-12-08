@@ -157,7 +157,7 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800">
-          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked, is_redemption, redemption_deadline, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones in listings %}
+          {% for id, st, cty, title, url, starts_at, closing_at, acres_display, bid_display, catalog_url, lat, lon, is_saved, notes, is_sold, winning_bid, borders_public, public_name, borders_mfl, has_road, road_name, spatial_checked, is_redemption, redemption_deadline, wetland_pct, wetland_types, in_floodplain, floodplain_pct, flood_zones, est_fmv, bid_to_fmv_pct, has_improvements, improvement_value, annual_tax, prop_class_label in listings %}
           <tr class="hover:bg-slate-800/40 {{ 'opacity-60' if is_sold else '' }}">
             <td class="px-3 py-3 text-center">
               <button type="button" onclick="toggleRowSave(this, {{ id }})" data-saved="{{ '1' if is_saved else '0' }}" class="text-base {{ 'text-amber-400' if is_saved else 'text-slate-600 hover:text-amber-300' }}">
@@ -207,6 +207,21 @@
                 {% if in_floodplain %}
                 <span title="FEMA Zone: {{ flood_zones|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800">
                   Floodplain{% if floodplain_pct is not none %} {{ '%.0f'|format(floodplain_pct) }}%{% endif %}
+                </span>
+                {% endif %}
+                {% if est_fmv is not none and est_fmv > 0 %}
+                <span title="Est. Fair Market Value: ${{ '{:,.0f}'.format(est_fmv) }}{% if annual_tax is not none %} | Tax: ${{ '{:,.2f}'.format(annual_tax) }}/yr{% endif %}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded {% if bid_to_fmv_pct is not none and bid_to_fmv_pct <= 50 %}bg-emerald-950 text-emerald-300 border border-emerald-800{% else %}bg-slate-800 text-slate-300 border border-slate-700{% endif %}">
+                  FMV ${{ '{:,.0f}'.format(est_fmv) }}{% if bid_to_fmv_pct is not none %} ({{ '%.0f'|format(bid_to_fmv_pct) }}%){% endif %}
+                </span>
+                {% endif %}
+                {% if has_improvements %}
+                <span title="Assessed Improvement Value: ${{ '{:,.0f}'.format(improvement_value or 0) }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">
+                  Structure (${{ '{:,.0f}'.format(improvement_value or 0) }})
+                </span>
+                {% endif %}
+                {% if prop_class_label %}
+                <span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-slate-800/80 text-slate-400 border border-slate-700/80">
+                  {{ prop_class_label }}
                 </span>
                 {% endif %}
               </div>
