@@ -16,7 +16,7 @@ ACRES_RE = re.compile(
     r"(?:Acres\s*:\s*([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*(?:\+/-\s*)?Acres?)",
     re.IGNORECASE,
 )
-LOT_RE = re.compile(r"Lot\s*[-#:]?\s*([A-Za-z0-9_-]+)", re.IGNORECASE)
+LOT_RE = re.compile(r"Lot\s*[-#:]?\s*([A-Za-z0-9_.-]+)", re.IGNORECASE)
 PARCEL_RE = re.compile(r"Parcel\s*(?:(?:ID|#|No\.?|Number)\s*[:#]?|[:#])\s*([A-Za-z0-9.-]*\d[A-Za-z0-9.-]*\d[A-Za-z0-9.-]*\d[A-Za-z0-9.-]*)", re.IGNORECASE)
 
 
