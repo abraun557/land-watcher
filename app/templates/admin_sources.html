@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sources — Land Watcher</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-4">
+        <a href="/" class="text-sm font-semibold text-teal-400 hover:text-teal-300">← Parcels</a>
+        <h1 class="text-base font-semibold tracking-tight">Sources</h1>
+      </div>
+      <div class="flex items-center gap-2">
+        <form method="post" action="/admin/sources/run-all">
+          <button type="submit" class="bg-teal-500 hover:bg-teal-400 text-slate-950 font-semibold text-xs px-3 py-1.5 rounded-lg transition">
+            Run All Active
+          </button>
+        </form>
+        <a href="/account" class="text-xs text-slate-300 hover:text-white border border-slate-700 rounded-lg px-3 py-1.5">Account</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-6 space-y-4">
+    {% if msg %}
+    <div class="bg-teal-950/60 border border-teal-700/60 text-teal-200 text-sm px-4 py-2.5 rounded-lg">
+      {{ msg }}
+    </div>
+    {% endif %}
+
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Active</div>
+        <div class="text-xl font-semibold mt-0.5">{{ stats.active }} / {{ stats.total }}</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Healthy</div>
+        <div class="text-xl font-semibold text-emerald-400 mt-0.5">{{ stats.ok }}</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Errors</div>
+        <div class="text-xl font-semibold {% if stats.errors > 0 %}text-rose-400{% else %}text-slate-200{% endif %} mt-0.5">{{ stats.errors }}</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-3.5">
+        <div class="text-xs text-slate-400">Listings</div>
+        <div class="text-xl font-semibold mt-0.5">{{ stats.listings }}</div>
+      </div>
+    </div>
+
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead class="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400 bg-slate-900/90">
+          <tr>
+            <th class="px-4 py-3">Source</th>
+            <th class="px-4 py-3">Status</th>
+            <th class="px-4 py-3">Last Run</th>
+            <th class="px-4 py-3 text-right">Duration</th>
+            <th class="px-4 py-3 text-right">Last Batch</th>
+            <th class="px-4 py-3 text-right">DB Total</th>
+            <th class="px-4 py-3 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/80">
+          {% for s in sources %}
+          <tr class="hover:bg-slate-800/40 {% if not s.is_active %}opacity-55{% endif %}">
+            <td class="px-4 py-3">
+              <div class="font-medium text-slate-100">{{ s.platform_name }}</div>
+              <div class="text-xs text-slate-400 font-mono">{{ s.slug }}{% if s.county %} · {{ s.county }}, {{ s.state }}{% else %} · {{ s.state }}{% endif %}</div>
+              {% if s.last_error %}
+              <div class="mt-1.5 text-xs text-rose-300 bg-rose-950/60 border border-rose-800/60 rounded px-2 py-1 font-mono max-w-md break-words">
+                {{ s.last_error }}
+              </div>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap">
+              {% if not s.is_active %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-slate-800 text-slate-400">Disabled</span>
+              {% elif s.last_status == 'ok' %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-950 text-emerald-300 border border-emerald-800/60">OK</span>
+              {% elif s.last_status == 'error' %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-rose-950 text-rose-300 border border-rose-800/60">Error</span>
+              {% else %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-950 text-amber-300 border border-amber-800/60">Pending</span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap text-xs text-slate-300 font-mono">
+              {{ s.last_run_str }}
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap text-right text-xs text-slate-300 font-mono">
+              {% if s.last_duration_ms is not none %}
+                {% if s.last_duration_ms >= 1000 %}{{ "%.1fs"|format(s.last_duration_ms / 1000) }}{% else %}{{ s.last_duration_ms }}ms{% endif %}
+              {% else %}
+                —
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap text-right text-xs font-mono">
+              {% if s.last_found_count is not none %}
+                <span class="text-slate-200">{{ s.last_found_count }}</span>
+                <span class="text-emerald-400 ml-1">+{{ s.last_new_count or 0 }}</span>
+                <span class="text-sky-400 ml-1">~{{ s.last_updated_count or 0 }}</span>
+              {% else %}
+                <span class="text-slate-500">—</span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap text-right font-mono text-slate-200">
+              {{ s.listing_count }}
+            </td>
+            <td class="px-4 py-3 whitespace-nowrap text-right">
+              <div class="inline-flex items-center gap-1.5">
+                <form method="post" action="/admin/sources/{{ s.id }}/run">
+                  <button type="submit" {% if not s.is_active %}disabled{% endif %} class="bg-slate-800 hover:bg-teal-500 hover:text-slate-950 disabled:opacity-40 disabled:pointer-events-none text-slate-100 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-slate-700 transition">
+                    Run Now
+                  </button>
+                </form>
+                <form method="post" action="/admin/sources/{{ s.id }}/toggle">
+                  <button type="submit" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-slate-700 transition">
+                    {% if s.is_active %}Disable{% else %}Enable{% endif %}
+                  </button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>

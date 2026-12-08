@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 import httpx
 import psycopg
 from app.celery_app import celery_app
@@ -62,6 +63,7 @@ def scrape_source(self, slug: str):
                 raise ValueError(f"Active source not found in DB: {slug}")
             source_id, base_url = row
 
+        started = time.monotonic()
         try:
             listings = scraper_cls(base_url).run()
             new_count = 0
@@ -93,9 +95,20 @@ def scrape_source(self, slug: str):
                         else:
                             updated_count += 1
 
+                duration_ms = int((time.monotonic() - started) * 1000)
                 cur.execute(
-                    "UPDATE sources SET last_run_at = NOW(), last_status = 'ok' WHERE id = %s;",
-                    (source_id,),
+                    """
+                    UPDATE sources
+                    SET last_run_at = NOW(),
+                        last_status = 'ok',
+                        last_found_count = %s,
+                        last_new_count = %s,
+                        last_updated_count = %s,
+                        last_duration_ms = %s,
+                        last_error = NULL
+                    WHERE id = %s;
+                    """,
+                    (len(listings), new_count, updated_count, duration_ms, source_id),
                 )
             conn.commit()
 
@@ -112,10 +125,18 @@ def scrape_source(self, slug: str):
             }
 
         except Exception as exc:
+            duration_ms = int((time.monotonic() - started) * 1000)
             with conn.cursor() as cur:
                 cur.execute(
-                    "UPDATE sources SET last_run_at = NOW(), last_status = 'error' WHERE id = %s;",
-                    (source_id,),
+                    """
+                    UPDATE sources
+                    SET last_run_at = NOW(),
+                        last_status = 'error',
+                        last_duration_ms = %s,
+                        last_error = %s
+                    WHERE id = %s;
+                    """,
+                    (duration_ms, str(exc)[:1000], source_id),
                 )
             conn.commit()
             raise self.retry(exc=exc)

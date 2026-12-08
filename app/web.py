@@ -1311,3 +1311,137 @@ def delete_alert(request: Request, rule_id: int):
                 cur.execute("DELETE FROM alert_rules WHERE id = %s AND user_id = %s;", (rule_id, user["id"]))
         conn.commit()
     return RedirectResponse(url="/", status_code=303)
+
+@app.get("/admin/sources")
+def admin_sources_page(request: Request, msg: str = ""):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=303)
+    if not user.get("is_admin"):
+        return RedirectResponse(url="/", status_code=303)
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    s.id,
+                    s.slug,
+                    s.platform_name,
+                    s.state,
+                    s.county,
+                    s.base_url,
+                    s.is_active,
+                    s.last_run_at,
+                    s.last_status,
+                    s.last_found_count,
+                    s.last_new_count,
+                    s.last_updated_count,
+                    s.last_duration_ms,
+                    s.last_error,
+                    COUNT(l.id) AS listing_count
+                FROM sources s
+                LEFT JOIN listings l ON l.source_id = s.id
+                GROUP BY s.id
+                ORDER BY s.is_active DESC, s.id ASC;
+                """
+            )
+            rows = cur.fetchall()
+
+    sources = []
+    stats = {"total": 0, "active": 0, "ok": 0, "errors": 0, "listings": 0}
+    for r in rows:
+        last_run_at = r[7]
+        last_run_str = last_run_at.strftime("%Y-%m-%d %H:%M UTC") if last_run_at else "Never"
+        item = {
+            "id": r[0],
+            "slug": r[1],
+            "platform_name": r[2],
+            "state": r[3],
+            "county": r[4],
+            "base_url": r[5],
+            "is_active": r[6],
+            "last_run_str": last_run_str,
+            "last_status": r[8],
+            "last_found_count": r[9],
+            "last_new_count": r[10],
+            "last_updated_count": r[11],
+            "last_duration_ms": r[12],
+            "last_error": r[13],
+            "listing_count": r[14],
+        }
+        sources.append(item)
+        stats["total"] += 1
+        stats["listings"] += r[14]
+        if r[6]:
+            stats["active"] += 1
+            if r[8] == "ok":
+                stats["ok"] += 1
+            elif r[8] == "error":
+                stats["errors"] += 1
+
+    return templates.TemplateResponse(
+        request,
+        "admin_sources.html",
+        {"sources": sources, "stats": stats, "msg": msg, "user": user},
+    )
+
+
+@app.post("/admin/sources/run-all")
+def admin_sources_run_all(request: Request):
+    user = get_current_user(request)
+    if not user or not user.get("is_admin"):
+        return RedirectResponse(url="/", status_code=303)
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT slug FROM sources WHERE is_active = TRUE ORDER BY id;")
+            slugs = [row[0] for row in cur.fetchall()]
+
+    for slug in slugs:
+        scrape_source.delay(slug)
+
+    return RedirectResponse(url=f"/admin/sources?msg=Queued+{len(slugs)}+active+sources", status_code=303)
+
+
+@app.post("/admin/sources/{source_id}/run")
+def admin_source_run(request: Request, source_id: int):
+    user = get_current_user(request)
+    if not user or not user.get("is_admin"):
+        return RedirectResponse(url="/", status_code=303)
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT slug, is_active FROM sources WHERE id = %s;", (source_id,))
+            row = cur.fetchone()
+
+    if not row:
+        return RedirectResponse(url="/admin/sources?msg=Source+not+found", status_code=303)
+    slug, is_active = row
+    if not is_active:
+        return RedirectResponse(url=f"/admin/sources?msg={slug}+is+disabled", status_code=303)
+
+    scrape_source.delay(slug)
+    return RedirectResponse(url=f"/admin/sources?msg=Queued+{slug}", status_code=303)
+
+
+@app.post("/admin/sources/{source_id}/toggle")
+def admin_source_toggle(request: Request, source_id: int):
+    user = get_current_user(request)
+    if not user or not user.get("is_admin"):
+        return RedirectResponse(url="/", status_code=303)
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE sources SET is_active = NOT is_active WHERE id = %s RETURNING slug, is_active;",
+                (source_id,),
+            )
+            row = cur.fetchone()
+        conn.commit()
+
+    if not row:
+        return RedirectResponse(url="/admin/sources?msg=Source+not+found", status_code=303)
+    slug, new_state = row
+    state_label = "enabled" if new_state else "disabled"
+    return RedirectResponse(url=f"/admin/sources?msg={slug}+{state_label}", status_code=303)

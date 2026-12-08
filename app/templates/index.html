@@ -31,6 +31,7 @@
         </a>
         {% endif %}
                 {% if current_user %}
+        {% if current_user and current_user.is_admin %}<a href="/admin/sources" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-3.5 py-2 rounded-lg">Sources</a>{% endif %}
         <a href="/account" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium px-3.5 py-2 rounded-lg">
           {{ current_user.email.split('@')[0] }} {% if is_pro %}<span class="text-emerald-400 text-xs font-semibold ml-1">PRO</span>{% endif %}
         </a>
