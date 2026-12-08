@@ -88,10 +88,14 @@
         <input type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-24" />
         <input type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-28" />
         <input type="number" name="max_wetland" value="{{ max_wetland }}" min="0" max="100" step="5" placeholder="{% if not is_pro %}🔒 {% endif %}Max wet %" {% if not is_pro %}readonly onclick="window.location.href='/account?billing_error=Pro+plan+required+for+GIS+filters'" {% endif %}class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-28{% if not is_pro %} cursor-pointer opacity-80{% endif %}" />
+        {% if is_pro %}
         <input type="number" name="max_fmv_pct" value="{{ max_fmv_pct }}" min="1" max="200" step="5" placeholder="Max FMV %" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-28" />
-        <select name="sort" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-sm">
-          <option value="score" {% if sort == "score" %}selected{% endif %}>Sort: Deal Score</option>
-          <option value="discount" {% if sort == "discount" %}selected{% endif %}>Sort: % of FMV</option>
+        {% else %}
+        <a href="/account?billing_error=Pro+plan+required+for+Pro+filters+and+sorting" class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 hover:border-amber-400/60 rounded-lg px-3 py-2 text-sm text-slate-400 whitespace-nowrap"><svg class="w-3.5 h-3.5 text-amber-400 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z" clip-rule="evenodd"/></svg><span>Max FMV %</span></a>
+        {% endif %}
+        <select name="sort" {% if not is_pro %}data-prev="{{ sort }}" onchange="if (['score', 'discount'].includes(this.value)) { const prev = this.dataset.prev || 'closing'; this.value = prev; window.location.href = '/account?billing_error=Pro+plan+required+for+Pro+filters+and+sorting'; } else { this.dataset.prev = this.value; }"{% endif %} class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-sm">
+          <option value="score" {% if sort == "score" %}selected{% endif %}>{% if not is_pro %}🔒 {% endif %}Sort: Deal Score</option>
+          <option value="discount" {% if sort == "discount" %}selected{% endif %}>{% if not is_pro %}🔒 {% endif %}Sort: % of FMV</option>
           <option value="bid_asc" {% if sort == "bid_asc" %}selected{% endif %}>Sort: Lowest Bid</option>
           <option value="closing" {% if sort == "closing" %}selected{% endif %}>Sort: Closing Soon</option>
         </select>
