@@ -280,6 +280,103 @@ def _geocode_plss_parcels(conn, client: httpx.Client, limit: int) -> tuple[int, 
     return checked, geocoded
 
 
+
+def _geocode_point_parcels(conn, client: httpx.Client, limit: int = 200) -> tuple[int, int]:
+    """Fallback: intersect existing point coordinates with WI statewide parcel polygons."""
+    checked = 0
+    geocoded = 0
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                id,
+                county,
+                ST_X(location::geometry) AS lon,
+                ST_Y(location::geometry) AS lat
+            FROM listings
+            WHERE state = 'WI'
+              AND boundary IS NULL
+              AND location IS NOT NULL
+              AND COALESCE(metadata->>'point_geocode_attempted', '') = ''
+            ORDER BY id DESC
+            LIMIT %s;
+            """,
+            (limit,),
+        )
+        rows = cur.fetchall()
+
+    for lid, county, lon, lat in rows:
+        checked += 1
+        county_upper = (county or "").strip().upper().replace("'", "")
+        try:
+            resp = client.get(
+                WI_PARCELS_QUERY_URL,
+                params={
+                    "where": f"CONAME = '{county_upper}'" if county_upper else "1=1",
+                    "geometry": f"{lon},{lat}",
+                    "geometryType": "esriGeometryPoint",
+                    "inSR": "4326",
+                    "spatialRel": "esriSpatialRelIntersects",
+                    "outFields": "PARCELID,TAXPARCELID,PROPCLASS,CNTASSDVALUE,GISACRES",
+                    "returnGeometry": "true",
+                    "outSR": "4326",
+                    "f": "geojson",
+                },
+                timeout=20.0,
+            )
+            resp.raise_for_status()
+            feats = resp.json().get("features") or []
+        except Exception:
+            continue
+
+        with conn.cursor() as cur:
+            if not feats or not feats[0].get("geometry"):
+                cur.execute(
+                    """
+                    UPDATE listings
+                    SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"point_geocode_attempted": true}'::jsonb
+                    WHERE id = %s;
+                    """,
+                    (lid,),
+                )
+            else:
+                feat = feats[0]
+                props = feat.get("properties") or {}
+                geom = feat["geometry"]
+                extra_meta = {
+                    "assessed_value": props.get("CNTASSDVALUE"),
+                    "prop_class": props.get("PROPCLASS"),
+                    "geocode_precision": "point_intersect",
+                    "point_geocode_attempted": True,
+                }
+                cur.execute(
+                    """
+                    WITH g AS (
+                        SELECT ST_Multi(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326))) AS geom
+                    )
+                    UPDATE listings
+                    SET
+                        boundary = g.geom,
+                        parcel_id = COALESCE(parcel_id, %s),
+                        acreage = COALESCE(NULLIF(acreage, 0), %s),
+                        metadata = (COALESCE(metadata, '{}'::jsonb) - 'spatial_checked_at') || %s::jsonb
+                    FROM g
+                    WHERE listings.id = %s;
+                    """,
+                    (
+                        json.dumps(geom),
+                        props.get("PARCELID") or props.get("TAXPARCELID"),
+                        props.get("GISACRES"),
+                        json.dumps(extra_meta),
+                        lid,
+                    ),
+                )
+                geocoded += 1
+        conn.commit()
+
+    return checked, geocoded
+
+
 @celery_app.task
 def geocode_wi_parcels(limit: int = 500) -> dict:
     """Batch-fetch WI parcel boundary polygons (PIN or PLSS) + centroids into PostGIS."""
@@ -409,6 +506,10 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
             plss_checked, plss_geocoded = _geocode_plss_parcels(conn, client, limit=limit)
             checked += plss_checked
             geocoded += plss_geocoded
+
+            pt_checked, pt_geocoded = _geocode_point_parcels(conn, client, limit=limit)
+            checked += pt_checked
+            geocoded += pt_geocoded
 
     spatial_stats = {"checked": 0, "public_land": 0, "mfl_open": 0, "road_frontage": 0}
     try:

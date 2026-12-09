@@ -1,7 +1,7 @@
 import hashlib
 import io
 import re
-from urllib.parse import unquote
+from urllib.parse import unquote_plus
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
@@ -26,7 +26,7 @@ def _cell_str(val: Any) -> str:
 def _extract_lat_lon(text: str) -> tuple[Optional[float], Optional[float]]:
     if not text:
         return None, None
-    text = unquote(text)
+    text = unquote_plus(text)
     # Direct "42.872473, -87.909706" or center=42.872473,-87.909706
     m = re.search(r"(-?\d{2}\.\d{3,})\s*,\s*(-?\d{2}\.\d{3,})", text)
     if m:
@@ -60,13 +60,14 @@ class WiDotSurplusScraper(BaseScraper):
 
     def _resolve_short_map(self, url: str) -> tuple[Optional[float], Optional[float]]:
         try:
-            r = self.client.get(url, follow_redirects=True, timeout=8.0)
-            lat, lon = _extract_lat_lon(str(r.url))
+            r = self.client.get(url, follow_redirects=False, timeout=8.0)
+            loc = r.headers.get("location", "")
+            lat, lon = _extract_lat_lon(loc)
             if lat is not None:
                 return lat, lon
-            m = re.search(r"center=(-?\d{2}\.\d+)(?:%2C|,)(-?\d{2}\.\d+)", r.text)
-            if m:
-                return float(m.group(1)), float(m.group(2))
+            if loc:
+                r2 = self.client.get(loc, follow_redirects=True, timeout=8.0)
+                return _extract_lat_lon(str(r2.url))
             return None, None
         except httpx.HTTPError:
             return None, None
