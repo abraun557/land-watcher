@@ -100,9 +100,11 @@ class WiGovDealsScraper(BaseScraper):
                     title=title,
                     state="WI",
                     county=(item.get("locationCity") or "Wisconsin").strip(),
-                    price=price,
+                    min_bid=price,
                     acreage=_parse_acreage(f"{title} {desc}"),
-                    auction_end=_parse_iso_dt(item.get("assetAuctionEndDateUtc")),
+                    closing_at=_parse_iso_dt(item.get("assetAuctionEndDateUtc")),
+                    latitude=float(lat) if lat is not None else None,
+                    longitude=float(lon) if lon is not None else None,
                     metadata={k: v for k, v in meta.items() if v is not None},
                 )
             )
