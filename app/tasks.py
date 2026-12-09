@@ -305,11 +305,17 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                 cleaned = raw.strip()
                 stripped = cleaned.replace("-", "").replace(".", "").replace(" ", "")
                 extra = []
-                if county.strip().upper() == "WAUKESHA":
+                county_up = county.strip().upper()
+                if county_up == "WAUKESHA":
                     m_wk = re.match(r"^([A-Z]{3})(\d+)$", stripped.upper())
                     if m_wk:
                         pfx, digs = m_wk.group(1), m_wk.group(2)
                         extra.extend([f"{pfx} {digs}", f"{pfx[:2]} {pfx[2]}{digs}"])
+                    m_wk4 = re.match(r"^([A-Z]{4})(\d{8,})$", stripped.upper())
+                    if m_wk4:
+                        extra.append(stripped.upper()[:-3])
+                elif county_up == "PRICE" and "-" in cleaned:
+                    extra.append(cleaned.split("-", 1)[0].strip())
                 for cand in (cleaned, stripped, *extra):
                     if cand and cand not in candidates:
                         candidates.append(cand)
