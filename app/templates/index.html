@@ -228,22 +228,22 @@
                 {% endif %}
                 {% if wetland_pct is not none %}
                 <span title="{{ (wetland_types or [])|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded {% if (wetland_pct|default(0, true))|float == 0 %}bg-emerald-950 text-emerald-300 border border-emerald-800{% elif (wetland_pct|default(0, true))|float < 50 %}bg-amber-950 text-amber-300 border border-amber-800{% else %}bg-rose-950 text-rose-300 border border-rose-800{% endif %}">
-                  {{ '%.0f'|format(wetland_pct) }}% Wetland
+                  {{ '%.0f'|format((wetland_pct|default(0, true))|float) }}% Wetland
                 </span>
                 {% endif %}
                 {% if in_floodplain %}
                 <span title="FEMA Zone: {{ (flood_zones or [])|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800">
-                  Floodplain{% if floodplain_pct is not none %} {{ '%.0f'|format(floodplain_pct) }}%{% endif %}
+                  Floodplain{% if floodplain_pct is not none %} {{ '%.0f'|format((floodplain_pct|default(0, true))|float) }}%{% endif %}
                 </span>
                 {% endif %}
-                {% if est_fmv is not none and est_fmv > 0 %}
-                <span title="Est. Fair Market Value: ${{ '{:,.0f}'.format(est_fmv) }}{% if annual_tax is not none %} | Tax: ${{ '{:,.2f}'.format(annual_tax) }}/yr{% endif %}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded {% if bid_to_fmv_pct is not none and bid_to_fmv_pct <= 50 %}bg-emerald-950 text-emerald-300 border border-emerald-800{% else %}bg-slate-800 text-slate-300 border border-slate-700{% endif %}">
-                  FMV ${{ '{:,.0f}'.format(est_fmv) }}{% if bid_to_fmv_pct is not none %} ({{ '%.0f'|format(bid_to_fmv_pct) }}%){% endif %}
+                {% if est_fmv is not none and (est_fmv|default(0, true))|float > 0 %}
+                <span title="Est. Fair Market Value: ${{ '{:,.0f}'.format((est_fmv|default(0, true))|float) }}{% if annual_tax is not none %} | Tax: ${{ '{:,.2f}'.format((annual_tax|default(0, true))|float) }}/yr{% endif %}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded {% if bid_to_fmv_pct is not none and (bid_to_fmv_pct|default(0, true))|float <= 50 %}bg-emerald-950 text-emerald-300 border border-emerald-800{% else %}bg-slate-800 text-slate-300 border border-slate-700{% endif %}">
+                  FMV ${{ '{:,.0f}'.format((est_fmv|default(0, true))|float) }}{% if bid_to_fmv_pct is not none %} ({{ '%.0f'|format((bid_to_fmv_pct|default(0, true))|float) }}%){% endif %}
                 </span>
                 {% endif %}
                 {% if has_improvements %}
-                <span title="Assessed Improvement Value: ${{ '{:,.0f}'.format(improvement_value or 0) }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">
-                  Structure (${{ '{:,.0f}'.format(improvement_value or 0) }})
+                <span title="Assessed Improvement Value: ${{ '{:,.0f}'.format(((improvement_value or 0)|string)|float) }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">
+                  Structure (${{ '{:,.0f}'.format(((improvement_value or 0)|string)|float) }})
                 </span>
                 {% endif %}
                 {% if prop_class_label %}
@@ -252,7 +252,7 @@
                 </span>
                 {% endif %}
                 {% if spatial_checked and deal_score is not none %}
-                <span title="Deal Score (0-100): dry upland, public/MFL access, road frontage, FMV discount, raw land &amp; acreage" class="inline-block text-[11px] font-semibold px-1.5 py-0.5 rounded {% if deal_score >= 70 %}bg-teal-950 text-teal-300 border border-teal-700{% elif deal_score >= 45 %}bg-sky-950 text-sky-300 border border-sky-800{% else %}bg-slate-800/60 text-slate-400 border border-slate-700/60{% endif %}">
+                <span title="Deal Score (0-100): dry upland, public/MFL access, road frontage, FMV discount, raw land &amp; acreage" class="inline-block text-[11px] font-semibold px-1.5 py-0.5 rounded {% if (deal_score|default(0, true))|float >= 70 %}bg-teal-950 text-teal-300 border border-teal-700{% elif (deal_score|default(0, true))|float >= 45 %}bg-sky-950 text-sky-300 border border-sky-800{% else %}bg-slate-800/60 text-slate-400 border border-slate-700/60{% endif %}">
                   Score {{ deal_score }}
                 </span>
                 {% endif %}
