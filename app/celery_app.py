@@ -78,4 +78,9 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=5, hour=7),
         "args": ("wi_hansen_re",),
     },
+    "scrape-wi-dot-surplus-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=15, hour=7),
+        "args": ("wi_dot_surplus",),
+    },
 }
