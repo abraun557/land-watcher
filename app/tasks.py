@@ -24,11 +24,17 @@ Q_NUM_MAP = {"NE": "1", "NW": "2", "SW": "3", "SE": "4"}
 UPSERT_LISTING_SQL = """
 INSERT INTO listings (
     source_id, external_id, state, county, title,
-    parcel_id, acreage, min_bid, closing_at, url, metadata, raw_hash
+    parcel_id, acreage, min_bid, closing_at, url, location, metadata, raw_hash
 )
 VALUES (
     %(source_id)s, %(external_id)s, %(state)s, %(county)s, %(title)s,
-    %(parcel_id)s, %(acreage)s, %(min_bid)s, %(closing_at)s, %(url)s, %(metadata)s::jsonb, %(raw_hash)s
+    %(parcel_id)s, %(acreage)s, %(min_bid)s, %(closing_at)s, %(url)s,
+    CASE
+        WHEN %(longitude)s::double precision IS NOT NULL AND %(latitude)s::double precision IS NOT NULL
+        THEN ST_SetSRID(ST_MakePoint(%(longitude)s::double precision, %(latitude)s::double precision), 4326)::geography
+        ELSE NULL
+    END,
+    %(metadata)s::jsonb, %(raw_hash)s
 )
 ON CONFLICT (source_id, external_id) DO UPDATE SET
     county = EXCLUDED.county,
@@ -38,10 +44,12 @@ ON CONFLICT (source_id, external_id) DO UPDATE SET
     min_bid = EXCLUDED.min_bid,
     closing_at = EXCLUDED.closing_at,
     url = EXCLUDED.url,
+    location = COALESCE(listings.location, EXCLUDED.location),
     metadata = COALESCE(listings.metadata, '{}'::jsonb) || EXCLUDED.metadata,
     raw_hash = EXCLUDED.raw_hash,
     updated_at = NOW()
 WHERE listings.raw_hash IS DISTINCT FROM EXCLUDED.raw_hash
+   OR (listings.location IS NULL AND EXCLUDED.location IS NOT NULL)
 RETURNING (xmax = 0) AS inserted;
 """
 
@@ -84,6 +92,8 @@ def scrape_source(self, slug: str):
                             "min_bid": item.min_bid,
                             "closing_at": item.closing_at,
                             "url": str(item.url),
+                            "latitude": item.latitude,
+                            "longitude": item.longitude,
                             "metadata": json.dumps(item.metadata),
                             "raw_hash": item.content_hash(),
                         },
