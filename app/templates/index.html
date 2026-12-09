@@ -227,12 +227,12 @@
                 </span>
                 {% endif %}
                 {% if wetland_pct is not none %}
-                <span title="{{ wetland_types|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded {% if wetland_pct == 0 %}bg-emerald-950 text-emerald-300 border border-emerald-800{% elif wetland_pct < 50 %}bg-amber-950 text-amber-300 border border-amber-800{% else %}bg-rose-950 text-rose-300 border border-rose-800{% endif %}">
+                <span title="{{ (wetland_types or [])|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded {% if (wetland_pct|default(0, true))|float == 0 %}bg-emerald-950 text-emerald-300 border border-emerald-800{% elif (wetland_pct|default(0, true))|float < 50 %}bg-amber-950 text-amber-300 border border-amber-800{% else %}bg-rose-950 text-rose-300 border border-rose-800{% endif %}">
                   {{ '%.0f'|format(wetland_pct) }}% Wetland
                 </span>
                 {% endif %}
                 {% if in_floodplain %}
-                <span title="FEMA Zone: {{ flood_zones|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800">
+                <span title="FEMA Zone: {{ (flood_zones or [])|join(', ') }}" class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800">
                   Floodplain{% if floodplain_pct is not none %} {{ '%.0f'|format(floodplain_pct) }}%{% endif %}
                 </span>
                 {% endif %}
