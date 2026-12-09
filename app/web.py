@@ -533,7 +533,7 @@ def dashboard(
                             False, "", False, False, "", False,
                             base_row[22], base_row[23],
                             None, [], False, None, [],
-                            None, None, False, None, None, "", None,
+                            None, None, False, None, None, "",
                         )
                         listings.append(masked)
 
