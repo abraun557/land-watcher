@@ -1,6 +1,7 @@
 import hashlib
 import io
 import re
+from urllib.parse import unquote
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
@@ -25,7 +26,8 @@ def _cell_str(val: Any) -> str:
 def _extract_lat_lon(text: str) -> tuple[Optional[float], Optional[float]]:
     if not text:
         return None, None
-    # Direct "42.872473, -87.909706"
+    text = unquote(text)
+    # Direct "42.872473, -87.909706" or center=42.872473,-87.909706
     m = re.search(r"(-?\d{2}\.\d{3,})\s*,\s*(-?\d{2}\.\d{3,})", text)
     if m:
         return float(m.group(1)), float(m.group(2))
@@ -58,8 +60,14 @@ class WiDotSurplusScraper(BaseScraper):
 
     def _resolve_short_map(self, url: str) -> tuple[Optional[float], Optional[float]]:
         try:
-            r = self.client.head(url, timeout=6.0)
-            return _extract_lat_lon(str(r.url))
+            r = self.client.get(url, follow_redirects=True, timeout=8.0)
+            lat, lon = _extract_lat_lon(str(r.url))
+            if lat is not None:
+                return lat, lon
+            m = re.search(r"center=(-?\d{2}\.\d+)(?:%2C|,)(-?\d{2}\.\d+)", r.text)
+            if m:
+                return float(m.group(1)), float(m.group(2))
+            return None, None
         except httpx.HTTPError:
             return None, None
 
@@ -139,7 +147,7 @@ class WiDotSurplusScraper(BaseScraper):
                 )
 
                 lat, lon = _extract_lat_lon(f"{loc_link} {loc_val}")
-                if lat is None and "maps.app.goo.gl" in loc_link:
+                if lat is None and ("maps.app.goo.gl" in loc_link or "goo.gl/maps" in loc_link):
                     lat, lon = self._resolve_short_map(loc_link)
 
                 url = listing_url if listing_url.startswith("http") else PAGE_URL.format(reg=reg)
