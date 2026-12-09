@@ -68,4 +68,9 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=50, hour=6),
         "args": ("wi_waukesha_pdf",),
     },
+    "scrape-wi-bcpl-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=55, hour=6),
+        "args": ("wi_bcpl",),
+    },
 }
