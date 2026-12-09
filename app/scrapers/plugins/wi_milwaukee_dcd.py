@@ -63,7 +63,7 @@ class WiMilwaukeeDcdScraper(BaseScraper):
                 maxsplit=1,
                 flags=re.I,
             )[0].strip(" -–|")
-            if not address:
+            if not address or address.upper() == "ADDRESS":
                 continue
 
             external_id = re.sub(r"[^a-z0-9]+", "-", address.lower()).strip("-")[:64]
