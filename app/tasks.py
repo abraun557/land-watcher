@@ -403,6 +403,164 @@ def _geocode_point_parcels(conn, client: httpx.Client, limit: int = 200) -> tupl
     return checked, geocoded
 
 
+def _geocode_address_parcels(conn, client: httpx.Client, limit: int = 200) -> tuple[int, int]:
+    """Fallback: match street addresses against WI statewide parcel SITEADRESS."""
+    checked = 0
+    geocoded = 0
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                id,
+                county,
+                COALESCE(
+                    NULLIF(metadata->>'street_address', ''),
+                    NULLIF(SPLIT_PART(metadata->>'address', ',', 1), '')
+                ) AS street,
+                UPPER(COALESCE(metadata->>'municipality', '')) AS muni
+            FROM listings
+            WHERE state = 'WI'
+              AND boundary IS NULL
+              AND COALESCE(
+                  NULLIF(metadata->>'street_address', ''),
+                  NULLIF(SPLIT_PART(metadata->>'address', ',', 1), '')
+              ) IS NOT NULL
+              AND COALESCE(metadata->>'addr_geocode_attempted', '') = ''
+            ORDER BY id DESC
+            LIMIT %s;
+            """,
+            (limit,),
+        )
+        rows = cur.fetchall()
+
+    suffix_map = {
+        "STREET": "ST", "AVENUE": "AVE", "ROAD": "RD", "DRIVE": "DR",
+        "COURT": "CT", "LANE": "LN", "BOULEVARD": "BLVD", "PLACE": "PL",
+        "TERRACE": "TER", "CIRCLE": "CIR", "PARKWAY": "PKWY", "HIGHWAY": "HWY",
+        "NORTH": "N", "SOUTH": "S", "EAST": "E", "WEST": "W",
+    }
+
+    def _norm_tokens(s: str) -> list[str]:
+        cleaned = re.sub(r"[^A-Z0-9\s]", " ", (s or "").upper()).split()
+        return [suffix_map.get(tok, tok) for tok in cleaned]
+
+    for lid, county, street, muni in rows:
+        checked += 1
+        tokens = _norm_tokens(street)
+        if len(tokens) < 2 or not tokens[0].isdigit():
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE listings
+                    SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"addr_geocode_attempted": true}'::jsonb
+                    WHERE id = %s;
+                    """,
+                    (lid,),
+                )
+            conn.commit()
+            continue
+
+        house_num = tokens[0]
+        target_set = set(tokens[1:])
+        county_upper = re.sub(r"[^A-Za-z\s]", "", (county or "")).strip().upper()
+        where = (
+            f"CONAME = '{county_upper}' AND SITEADRESS LIKE '{house_num} %'"
+            if county_upper
+            else f"SITEADRESS LIKE '{house_num} %'"
+        )
+        try:
+            resp = client.get(
+                WI_PARCELS_QUERY_URL,
+                params={
+                    "where": where,
+                    "outFields": "PARCELID,TAXPARCELID,SITEADRESS,PLACENAME,PROPCLASS,CNTASSDVALUE,GISACRES",
+                    "returnGeometry": "true",
+                    "outSR": "4326",
+                    "f": "geojson",
+                },
+                timeout=20.0,
+            )
+            resp.raise_for_status()
+            feats = resp.json().get("features") or []
+        except Exception:
+            continue
+
+        best_feat = None
+        best_score = 0
+        muni_clean = re.sub(r"^(?:CITY|TOWN|VILLAGE)\s+OF\s+", "", muni).strip()
+        for feat in feats:
+            if not feat.get("geometry"):
+                continue
+            props = feat.get("properties") or {}
+            cand_tokens = _norm_tokens(props.get("SITEADRESS") or "")
+            if not cand_tokens or cand_tokens[0] != house_num:
+                continue
+            overlap = len(target_set & set(cand_tokens[1:]))
+            if overlap == 0:
+                continue
+            score = overlap * 10
+            place = (props.get("PLACENAME") or "").upper()
+            if muni_clean and muni_clean in place:
+                score += 5
+            if score > best_score:
+                best_score = score
+                best_feat = feat
+
+        with conn.cursor() as cur:
+            if not best_feat:
+                cur.execute(
+                    """
+                    UPDATE listings
+                    SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"addr_geocode_attempted": true}'::jsonb
+                    WHERE id = %s;
+                    """,
+                    (lid,),
+                )
+            else:
+                props = best_feat.get("properties") or {}
+                geom = best_feat["geometry"]
+                extra_meta = {
+                    "assessed_value": props.get("CNTASSDVALUE"),
+                    "prop_class": props.get("PROPCLASS"),
+                    "matched_site_address": props.get("SITEADRESS"),
+                    "geocode_precision": "street_address",
+                    "addr_geocode_attempted": True,
+                }
+                cur.execute(
+                    """
+                    WITH g AS (
+                        SELECT ST_Multi(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON(%s), 4326))) AS geom
+                    ),
+                    pt AS (
+                        SELECT ST_PointOnSurface(geom) AS p, geom FROM g
+                    )
+                    UPDATE listings
+                    SET
+                        boundary = pt.geom,
+                        location = pt.p,
+                        parcel_id = COALESCE(parcel_id, %s),
+                        acreage = COALESCE(NULLIF(acreage, 0), %s),
+                        metadata = (COALESCE(metadata, '{}'::jsonb) - 'spatial_checked_at') || %s::jsonb || jsonb_build_object(
+                            'lat', ROUND(ST_Y(pt.p)::numeric, 6),
+                            'lon', ROUND(ST_X(pt.p)::numeric, 6)
+                        )
+                    FROM pt
+                    WHERE listings.id = %s;
+                    """,
+                    (
+                        json.dumps(geom),
+                        props.get("PARCELID") or props.get("TAXPARCELID"),
+                        props.get("GISACRES"),
+                        json.dumps(extra_meta),
+                        lid,
+                    ),
+                )
+                geocoded += 1
+        conn.commit()
+
+    return checked, geocoded
+
+
 @celery_app.task
 def geocode_wi_parcels(limit: int = 500) -> dict:
     """Batch-fetch WI parcel boundary polygons (PIN or PLSS) + centroids into PostGIS."""
@@ -548,6 +706,10 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
             pt_checked, pt_geocoded = _geocode_point_parcels(conn, client, limit=limit)
             checked += pt_checked
             geocoded += pt_geocoded
+
+            addr_checked, addr_geocoded = _geocode_address_parcels(conn, client, limit=limit)
+            checked += addr_checked
+            geocoded += addr_geocoded
 
     spatial_stats = {"checked": 0, "public_land": 0, "mfl_open": 0, "road_frontage": 0}
     try:
