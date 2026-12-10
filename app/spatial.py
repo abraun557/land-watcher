@@ -275,6 +275,7 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
             sql = """
                 SELECT
                     id,
+                    COALESCE(NULLIF(TRIM(state), ''), 'WI') AS st,
                     county,
                     title,
                     COALESCE(metadata, '{}'::jsonb),
@@ -284,12 +285,11 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     ST_Y(ST_PointOnSurface(COALESCE(boundary, location::geometry))),
                     ST_AsGeoJSON(COALESCE(boundary, location::geometry)),
                     ST_XMin(ST_Expand(COALESCE(boundary, location::geometry), 0.0005)),
-                    ST_YMin(ST_Expand(COALESCE(boundary, location::geometry), 0.0005)),
+                    ST_YMin(ST_Expand(ST_Expand(COALESCE(boundary, location::geometry), 0.0005), 0)),
                     ST_XMax(ST_Expand(COALESCE(boundary, location::geometry), 0.0005)),
                     ST_YMax(ST_Expand(COALESCE(boundary, location::geometry), 0.0005))
                 FROM listings
-                WHERE state = 'WI'
-                  AND COALESCE(boundary, location::geometry) IS NOT NULL
+                WHERE COALESCE(boundary, location::geometry) IS NOT NULL
             """
             if not force:
                 sql += " AND COALESCE(metadata->>'spatial_checked_at', '') = ''"
@@ -298,9 +298,14 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
             rows = cur.fetchall()
 
         with conn.cursor() as cur, httpx.Client(headers={"User-Agent": "LandWatcherBot/1.0"}) as client:
-            for lid, county, title, meta, min_bid, has_boundary, clon, clat, parcel_geojson, xmin, ymin, xmax, ymax in rows:
-                v12_patch = {"v12_checked": True}
-                v12_feat = _lookup_v12_parcel(client, county, title, meta or {}, clon, clat)
+            for lid, st, county, title, meta, min_bid, has_boundary, clon, clat, parcel_geojson, xmin, ymin, xmax, ymax in rows:
+                st = (st or "WI").strip().upper()
+                v12_patch = {}
+                if st == "WI":
+                    v12_patch = {"v12_checked": True}
+                    v12_feat = _lookup_v12_parcel(client, county, title, meta or {}, clon, clat)
+                else:
+                    v12_feat = None
                 if v12_feat:
                     props = v12_feat.get("properties") or {}
                     est_fmv = _to_float(props.get("ESTFMKVALUE"))
@@ -360,26 +365,27 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                 has_road = False
                 road_name = ""
 
-                for ep in PUBLIC_LAND_ENDPOINTS:
-                    for feat in _query_arcgis_features(client, ep, bbox):
-                        if _within_meters(cur, parcel_geojson, feat.get("geometry"), 15.0):
-                            borders_public = True
-                            public_name = _extract_label(
-                                feat.get("properties") or {},
-                                ("PROP_NAME_LABEL", "FR_PROP_NAME", "PROP_NAME", "PROPERTY_NAME", "PROJECT_NAME", "UNIT_NAME", "OWNER_TYPE", "MANAGER"),
-                            ) or "Public Land"
+                if st == "WI":
+                    for ep in PUBLIC_LAND_ENDPOINTS:
+                        for feat in _query_arcgis_features(client, ep, bbox):
+                            if _within_meters(cur, parcel_geojson, feat.get("geometry"), 15.0):
+                                borders_public = True
+                                public_name = _extract_label(
+                                    feat.get("properties") or {},
+                                    ("PROP_NAME_LABEL", "FR_PROP_NAME", "PROP_NAME", "PROPERTY_NAME", "PROJECT_NAME", "UNIT_NAME", "OWNER_TYPE", "MANAGER"),
+                                ) or "Public Land"
+                                break
+                        if borders_public:
                             break
-                    if borders_public:
-                        break
 
-                mfl_bbox = (bbox[0] - 0.005, bbox[1] - 0.005, bbox[2] + 0.005, bbox[3] + 0.005)
-                for ep in MFL_ENDPOINTS:
-                    for feat in _query_arcgis_features(client, ep, mfl_bbox, where="AC_OP_PLS > 0"):
-                        if _within_meters(cur, parcel_geojson, feat.get("geometry"), 420.0):
-                            borders_mfl = True
+                    mfl_bbox = (bbox[0] - 0.005, bbox[1] - 0.005, bbox[2] + 0.005, bbox[3] + 0.005)
+                    for ep in MFL_ENDPOINTS:
+                        for feat in _query_arcgis_features(client, ep, mfl_bbox, where="AC_OP_PLS > 0"):
+                            if _within_meters(cur, parcel_geojson, feat.get("geometry"), 420.0):
+                                borders_mfl = True
+                                break
+                        if borders_mfl:
                             break
-                    if borders_mfl:
-                        break
 
                 for ep in ROAD_ENDPOINTS:
                     for feat in _query_arcgis_features(client, ep, bbox):
@@ -393,12 +399,15 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     if has_road:
                         break
 
-                wetland_feats = []
-                for ep in WETLAND_ENDPOINTS:
-                    wetland_feats.extend(_query_arcgis_features(client, ep, bbox))
-                has_wetlands, wetland_pct, wetland_types = _calc_polygon_overlap(
-                    cur, parcel_geojson, wetland_feats, ("WETLAND_CLASS_DESC", "CURRENT_WET_CODE")
-                )
+                if st == "WI":
+                    wetland_feats = []
+                    for ep in WETLAND_ENDPOINTS:
+                        wetland_feats.extend(_query_arcgis_features(client, ep, bbox))
+                    has_wetlands, wetland_pct, wetland_types = _calc_polygon_overlap(
+                        cur, parcel_geojson, wetland_feats, ("WETLAND_CLASS_DESC", "CURRENT_WET_CODE")
+                    )
+                else:
+                    has_wetlands, wetland_pct, wetland_types = False, None, []
 
                 flood_feats = []
                 for ep in FLOODPLAIN_ENDPOINTS:
@@ -410,20 +419,21 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                 utility_name = ""
                 utility_contact = ""
                 utility_url = ""
-                for ep in ELECTRIC_UTILITY_ENDPOINTS:
-                    for feat in _query_arcgis_features(client, ep, bbox):
-                        props = feat.get("properties") or {}
-                        u_name = _extract_label(props, ("Name", "NAME", "UTIL_LAB", "UTILITY", "PROVIDER", "ELECTRIC"))
-                        if u_name and (
-                            feat.get("geometry") is None
-                            or _within_meters(cur, parcel_geojson, feat.get("geometry"), 50.0)
-                        ):
-                            utility_name = u_name
-                            utility_contact = _extract_label(props, ("Contact", "CONTACT", "PHONE"))
-                            utility_url = _extract_label(props, ("URL", "Url", "url", "WEBSITE"))
+                if st == "WI":
+                    for ep in ELECTRIC_UTILITY_ENDPOINTS:
+                        for feat in _query_arcgis_features(client, ep, bbox):
+                            props = feat.get("properties") or {}
+                            u_name = _extract_label(props, ("Name", "NAME", "UTIL_LAB", "UTILITY", "PROVIDER", "ELECTRIC"))
+                            if u_name and (
+                                feat.get("geometry") is None
+                                or _within_meters(cur, parcel_geojson, feat.get("geometry"), 50.0)
+                            ):
+                                utility_name = u_name
+                                utility_contact = _extract_label(props, ("Contact", "CONTACT", "PHONE"))
+                                utility_url = _extract_label(props, ("URL", "Url", "url", "WEBSITE"))
+                                break
+                        if utility_name:
                             break
-                    if utility_name:
-                        break
 
                 patch = {
                     "borders_public_land": borders_public,
