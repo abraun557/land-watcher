@@ -139,6 +139,23 @@ def _saved_join(user: dict | None) -> tuple[str, list]:
     return " LEFT JOIN user_saved_parcels usp ON usp.listing_id = listings.id AND usp.user_id = %s ", [user["id"]]
 
 
+
+def _source_filter_sql(source_slug: str, exclude_source: str, hide_dot: bool, alias: str = "listings") -> tuple[str, list]:
+    clauses: list[str] = []
+    args: list = []
+    slug = (source_slug or "").strip().lower()
+    excluded = [s.strip().lower() for s in (exclude_source or "").split(",") if s.strip()]
+    if hide_dot and "wi_dot_surplus" not in excluded:
+        excluded.append("wi_dot_surplus")
+    if slug:
+        clauses.append(f"EXISTS (SELECT 1 FROM sources src WHERE src.id = {alias}.source_id AND LOWER(src.slug) = %s)")
+        args.append(slug)
+    if excluded:
+        placeholders = ", ".join(["%s"] * len(excluded))
+        clauses.append(f"NOT EXISTS (SELECT 1 FROM sources src WHERE src.id = {alias}.source_id AND LOWER(src.slug) IN ({placeholders}))")
+        args.extend(excluded)
+    return ("".join(f" AND {c}" for c in clauses), args)
+
 def _parse_float(value: str) -> float | None:
     cleaned = value.strip().replace("$", "").replace(",", "")
     if not cleaned:
@@ -340,6 +357,9 @@ def dashboard(
     no_floodplain: str = "",
     raw_only: str = "",
     max_fmv_pct: str = "",
+    source_slug: str = "",
+    exclude_source: str = "",
+    hide_dot: str = "",
     sort: str = "score",
     test: str = "",
     spatial: str = "",
@@ -358,14 +378,15 @@ def dashboard(
     no_floodplain_only = no_floodplain.strip() == "1"
     raw_land_only = raw_only.strip() == "1"
     max_fmv_pct_val = _parse_float(max_fmv_pct)
-    raw_land_only = raw_only.strip() == "1"
-    max_fmv_pct_val = _parse_float(max_fmv_pct)
+    source_slug_val = source_slug.strip().lower()
+    exclude_source_val = exclude_source.strip()
+    hide_dot_only = hide_dot.strip() == "1"
     sort_mode = (sort or "score").strip().lower()
 
     bid_expr = "COALESCE(min_bid, NULLIF(metadata->>'min_bid', '')::numeric)"
     acre_expr = "COALESCE(acreage, NULLIF(metadata->>'acres', '')::numeric)"
 
-    if saved_only or public_land_only or road_frontage_only or max_wetland_val is not None or no_floodplain_only or raw_land_only or max_fmv_pct_val is not None or q or (state and county):
+    if saved_only or public_land_only or road_frontage_only or max_wetland_val is not None or no_floodplain_only or raw_land_only or max_fmv_pct_val is not None or source_slug_val or exclude_source_val or hide_dot_only or q or (state and county):
         view_mode = "parcels"
     elif state:
         view_mode = "counties"
@@ -425,6 +446,9 @@ def dashboard(
                     sql += f" AND NOT {SOLD_EXPR}"
                 if hide_redemption_only:
                     sql += f" AND NOT {REDEMPTION_EXPR}"
+                sf_sql, sf_args = _source_filter_sql(source_slug_val, exclude_source_val, hide_dot_only, "listings")
+                sql += sf_sql
+                params.extend(sf_args)
                 sql += " GROUP BY state ORDER BY state ASC;"
                 cur.execute(sql, params)
                 states_summary = cur.fetchall()
@@ -445,6 +469,9 @@ def dashboard(
                     sql += f" AND NOT {SOLD_EXPR}"
                 if hide_redemption_only:
                     sql += f" AND NOT {REDEMPTION_EXPR}"
+                sf_sql, sf_args = _source_filter_sql(source_slug_val, exclude_source_val, hide_dot_only, "listings")
+                sql += sf_sql
+                params.extend(sf_args)
                 sql += " GROUP BY county ORDER BY county ASC;"
                 cur.execute(sql, params)
                 counties_summary = cur.fetchall()
@@ -511,6 +538,9 @@ def dashboard(
                     sql += f" AND NOT {SOLD_EXPR}"
                 if hide_redemption_only:
                     sql += f" AND NOT {REDEMPTION_EXPR}"
+                sf_sql, sf_args = _source_filter_sql(source_slug_val, exclude_source_val, hide_dot_only, "listings")
+                sql += sf_sql
+                params.extend(sf_args)
                 saved_ord = "COALESCE(usp.listing_id IS NOT NULL, FALSE) DESC, " if current_user else ""
                 if sort_mode == "bid_asc":
                     order_clause = f"{saved_ord}is_sold ASC, is_redemption ASC, {bid_expr} ASC NULLS LAST, deal_score DESC, id DESC"
@@ -552,6 +582,8 @@ def dashboard(
                 rules = cur.fetchall()
             else:
                 rules = []
+            cur.execute("SELECT slug, platform_name FROM sources WHERE is_active = TRUE ORDER BY slug ASC;")
+            source_options = cur.fetchall()
         conn.commit()
 
     return templates.TemplateResponse(
@@ -573,6 +605,10 @@ def dashboard(
             "no_floodplain": no_floodplain_only,
             "raw_only": raw_land_only,
             "max_fmv_pct": max_fmv_pct,
+            "source_slug": source_slug_val,
+            "exclude_source": exclude_source_val,
+            "hide_dot": hide_dot_only,
+            "source_options": source_options,
             "sort": sort_mode,
             "current_user": current_user,
             "is_pro": is_pro,
@@ -603,6 +639,9 @@ def map_view(
     road_only: str = "",
     max_wetland: str = "",
     no_floodplain: str = "",
+    source_slug: str = "",
+    exclude_source: str = "",
+    hide_dot: str = "",
 ):
     user = get_current_user(request)
     if not user:
@@ -632,6 +671,9 @@ def map_view(
             "road_only": road_only.strip() == "1",
             "max_wetland": max_wetland,
             "no_floodplain": no_floodplain.strip() == "1",
+            "source_slug": source_slug.strip().lower(),
+            "exclude_source": exclude_source.strip(),
+            "hide_dot": hide_dot.strip() == "1",
             "counties": counties,
         },
     )
@@ -655,6 +697,9 @@ def api_listings(
     no_floodplain: str = "",
     raw_only: str = "",
     max_fmv_pct: str = "",
+    source_slug: str = "",
+    exclude_source: str = "",
+    hide_dot: str = "",
     status: str = "",
     limit: int = 100,
 ):
@@ -751,6 +796,9 @@ def api_listings(
             sql += f" AND NOT {SOLD_EXPR}"
         if hide_redemption_only:
             sql += f" AND NOT {REDEMPTION_EXPR}"
+    sf_sql, sf_args = _source_filter_sql(source_slug, exclude_source, hide_dot.strip() == "1", "listings")
+    sql += sf_sql
+    params.extend(sf_args)
     sql += " ORDER BY is_saved DESC, is_sold ASC, is_redemption ASC, closing_at ASC NULLS LAST, id DESC LIMIT %s;"
     params.append(safe_limit)
 
@@ -822,6 +870,9 @@ def parcels_geojson(
     road_only: str = "",
     max_wetland: str = "",
     no_floodplain: str = "",
+    source_slug: str = "",
+    exclude_source: str = "",
+    hide_dot: str = "",
 ):
     user = get_current_user(request)
     if not user or not user_is_pro(user):
@@ -891,6 +942,9 @@ def parcels_geojson(
         sql += f" AND NOT {SOLD_EXPR}"
     if hide_redemption_only:
         sql += f" AND NOT {REDEMPTION_EXPR}"
+    sf_sql, sf_args = _source_filter_sql(source_slug, exclude_source, hide_dot.strip() == "1", "listings")
+    sql += sf_sql
+    params.extend(sf_args)
     sql += " ORDER BY id DESC LIMIT 3000;"
 
     with psycopg.connect(DATABASE_URL) as conn:

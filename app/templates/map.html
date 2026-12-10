@@ -60,6 +60,12 @@
         <input id="f-show-sold" type="checkbox" {% if show_sold %}checked{% endif %} class="accent-rose-500" />
         <span>Sold</span>
       </label>
+      <input id="f-source-slug" type="text" name="source_slug" value="{{ source_slug }}" placeholder="Source slug..." class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs w-28" />
+      <input id="f-exclude-source" type="text" name="exclude_source" value="{{ exclude_source }}" placeholder="Exclude slug..." class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs w-28" />
+      <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
+        <input id="f-hide-dot" type="checkbox" {% if hide_dot %}checked{% endif %} class="accent-amber-400" />
+        <span>No WisDOT</span>
+      </label>
       <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-sm font-medium shrink-0">Apply</button>
       <button type="button" id="f-clear" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded-lg text-sm shrink-0">Clear</button>
     </form>
@@ -333,6 +339,9 @@
       const saved = document.getElementById("f-saved").checked;
       const hideRedemption = document.getElementById("f-hide-redemption").checked;
       const showSold = document.getElementById("f-show-sold").checked;
+      const sourceSlug = document.getElementById("f-source-slug").value.trim();
+      const excludeSource = document.getElementById("f-exclude-source").value.trim();
+      const hideDot = document.getElementById("f-hide-dot").checked;
 
       if (county) params.set("county", county);
       if (q) params.set("q", q);
@@ -346,6 +355,9 @@
       if (saved) params.set("saved", "1");
       if (hideRedemption) params.set("hide_redemption", "1");
       if (showSold) params.set("show_sold", "1");
+      if (sourceSlug) params.set("source_slug", sourceSlug);
+      if (excludeSource) params.set("exclude_source", excludeSource);
+      if (hideDot) params.set("hide_dot", "1");
 
       const countEl = document.getElementById("parcel-count");
       countEl.textContent = "Loading...";
@@ -389,6 +401,9 @@
       document.getElementById("f-saved").checked = false;
       document.getElementById("f-hide-redemption").checked = false;
       document.getElementById("f-show-sold").checked = false;
+      document.getElementById("f-source-slug").value = "";
+      document.getElementById("f-exclude-source").value = "";
+      document.getElementById("f-hide-dot").checked = false;
       loadParcels();
     });
 
