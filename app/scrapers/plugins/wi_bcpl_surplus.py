@@ -11,6 +11,46 @@ from app.scrapers.base import BaseScraper, register_scraper
 
 BASE_ORIGIN = "https://bcpl.wisconsin.gov"
 
+PLSS_TR_RE = re.compile(
+    r"Township\s+(\d+)\s*North\s*,?\s*Range\s+(\d+)\s*(East|West)\b",
+    re.IGNORECASE,
+)
+PLSS_SEC_RE = re.compile(r"\bSection\s+(\d{1,2})\b", re.IGNORECASE)
+PLSS_QQ_LONG_RE = re.compile(
+    r"\b(NE|NW|SE|SW)\s*(?:1/4|¼)\s+of\s+(?:the\s+)?(NE|NW|SE|SW)\s*(?:1/4|¼)",
+    re.IGNORECASE,
+)
+PLSS_QQ_SLASH_RE = re.compile(r"\b(NE|NW|SE|SW)\s*/\s*(NE|NW|SE|SW)\b", re.IGNORECASE)
+PLSS_Q_ONLY_RE = re.compile(r"\b(NE|NW|SE|SW)\s*(?:1/4|¼)\s+of\s+Section\b", re.IGNORECASE)
+
+
+def _extract_plss(text: str) -> dict:
+    if not text:
+        return {}
+    m_tr = PLSS_TR_RE.search(text)
+    m_sec = PLSS_SEC_RE.search(text)
+    if not m_tr or not m_sec:
+        return {}
+
+    plss: dict = {
+        "plss_township": int(m_tr.group(1)),
+        "plss_range": int(m_tr.group(2)),
+        "plss_range_dir": "E" if m_tr.group(3).upper().startswith("E") else "W",
+        "plss_section": int(m_sec.group(1)),
+    }
+
+    m_qq = PLSS_QQ_LONG_RE.search(text) or PLSS_QQ_SLASH_RE.search(text)
+    if m_qq:
+        qq = f"{m_qq.group(1).upper()}{m_qq.group(2).upper()}"
+        plss["plss_qq"] = qq
+        plss["plss_q"] = m_qq.group(2).upper()
+    else:
+        m_q = PLSS_Q_ONLY_RE.search(text)
+        if m_q:
+            plss["plss_q"] = m_q.group(1).upper()
+
+    return plss
+
 
 def _parse_money(text: str) -> Optional[Decimal]:
     m = re.search(r"\$\s*([\d,]+(?:\.\d{1,2})?)", text or "")
@@ -104,6 +144,7 @@ class WiBcplSurplusScraper(BaseScraper):
                 "tract_id": tract_id,
                 "description": description[:500],
             }
+            meta.update(_extract_plss(description))
             if resources:
                 meta["resources"] = resources
 
