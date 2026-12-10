@@ -24,6 +24,7 @@ DEDICATED_COUNTIES = {
     "Juneau",
     "Manitowoc",
     "Marinette",
+    "Milwaukee",
     "Portage",
     "Racine",
     "Richland",
