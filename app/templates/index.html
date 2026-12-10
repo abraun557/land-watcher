@@ -43,7 +43,7 @@
           Sign Up
         </a>
         {% endif %}
-        <a href="/map{% if selected_county or min_acres or max_bid or query or saved_only or show_sold or hide_redemption or public_land or road_only or source_slug or exclude_source or hide_dot %}?county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% if show_sold %}&show_sold=1{% endif %}{% if hide_redemption %}&hide_redemption=1{% endif %}{% if public_land %}&public_land=1{% endif %}{% if road_only %}&road_only=1{% endif %}{% if source_slug %}&source_slug={{ source_slug|urlencode }}{% endif %}{% if exclude_source %}&exclude_source={{ exclude_source|urlencode }}{% endif %}{% if hide_dot %}&hide_dot=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-3.5 py-2 rounded-lg">
+        <a href="/map{% if selected_state or selected_county or min_acres or max_bid or query or saved_only or show_sold or hide_redemption or public_land or road_only or source_slug or exclude_source or hide_dot %}?state={{ selected_state|urlencode }}&county={{ selected_county|urlencode }}&min_acres={{ min_acres }}&max_bid={{ max_bid }}&q={{ query|urlencode }}{% if saved_only %}&saved=1{% endif %}{% if show_sold %}&show_sold=1{% endif %}{% if hide_redemption %}&hide_redemption=1{% endif %}{% if public_land %}&public_land=1{% endif %}{% if road_only %}&road_only=1{% endif %}{% if source_slug %}&source_slug={{ source_slug|urlencode }}{% endif %}{% if exclude_source %}&exclude_source={{ exclude_source|urlencode }}{% endif %}{% if hide_dot %}&hide_dot=1{% endif %}{% endif %}" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-3.5 py-2 rounded-lg">
           Map View {% if not is_pro %}<span class="ml-1.5 inline-flex items-center gap-1 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200"><svg class="w-3.5 h-3.5 text-amber-400 shrink-0" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z" clip-rule="evenodd"/></svg>PRO</span>{% endif %}</a>
         <form method="post" action="/spatial-tag">
           <button type="submit" class="bg-teal-700 hover:bg-teal-600 text-white text-sm font-medium px-3.5 py-2 rounded-lg">
@@ -82,8 +82,7 @@
       </nav>
 
       <form method="get" action="/" class="flex flex-wrap items-center gap-2">
-        {% if selected_state %}<input type="hidden" name="state" value="{{ selected_state }}" />{% endif %}
-        {% if selected_county %}<input type="hidden" name="county" value="{{ selected_county }}" />{% endif %}
+                {% if selected_county %}<input type="hidden" name="county" value="{{ selected_county }}" />{% endif %}
         {% if saved_only %}<input type="hidden" name="saved" value="1" />{% endif %}
         <input type="text" name="q" value="{{ query }}" placeholder="Search parcels..." class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-44" />
         <input type="number" name="min_acres" value="{{ min_acres }}" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-24" />
@@ -124,6 +123,12 @@
           <input type="checkbox" name="show_sold" value="1" {% if show_sold %}checked{% endif %} class="accent-rose-500" />
           <span>Show Sold</span>{% if not is_pro %}<span class="text-[10px] text-amber-300">🔒</span>{% endif %}
         </label>
+        <select name="state" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-sm">
+          <option value="">All States</option>
+          {% for st_code in state_options %}
+          <option value="{{ st_code }}" {% if selected_state == st_code %}selected{% endif %}>{{ st_code }}</option>
+          {% endfor %}
+        </select>
         <select name="source_slug" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-sm">
           <option value="">All Sources</option>
           {% for s_slug, s_name in source_options %}

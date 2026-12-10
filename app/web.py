@@ -584,6 +584,8 @@ def dashboard(
                 rules = []
             cur.execute("SELECT slug, platform_name FROM sources WHERE is_active = TRUE ORDER BY slug ASC;")
             source_options = cur.fetchall()
+            cur.execute("SELECT DISTINCT state FROM listings WHERE state IS NOT NULL AND state <> '' ORDER BY state ASC;")
+            state_options = [r[0] for r in cur.fetchall()]
         conn.commit()
 
     return templates.TemplateResponse(
@@ -609,6 +611,7 @@ def dashboard(
             "exclude_source": exclude_source_val,
             "hide_dot": hide_dot_only,
             "source_options": source_options,
+            "state_options": state_options,
             "sort": sort_mode,
             "current_user": current_user,
             "is_pro": is_pro,
@@ -627,7 +630,7 @@ def dashboard(
 @app.get("/map")
 def map_view(
     request: Request,
-    state: str = "WI",
+    state: str = "",
     county: str = "",
     q: str = "",
     max_bid: str = "",
@@ -654,6 +657,10 @@ def map_view(
                 "SELECT DISTINCT county FROM listings WHERE location IS NOT NULL ORDER BY county ASC;"
             )
             counties = [row[0] for row in cur.fetchall()]
+            cur.execute(
+                "SELECT DISTINCT state FROM listings WHERE location IS NOT NULL AND state IS NOT NULL AND state <> '' ORDER BY state ASC;"
+            )
+            state_options = [row[0] for row in cur.fetchall()]
 
     return templates.TemplateResponse(
         request,
@@ -675,6 +682,7 @@ def map_view(
             "exclude_source": exclude_source.strip(),
             "hide_dot": hide_dot.strip() == "1",
             "counties": counties,
+            "state_options": state_options,
         },
     )
 
@@ -859,6 +867,7 @@ def api_listings(
 @app.get("/api/parcels.geojson")
 def parcels_geojson(
     request: Request,
+    state: str = "",
     county: str = "",
     q: str = "",
     max_bid: str = "",
@@ -877,6 +886,7 @@ def parcels_geojson(
     user = get_current_user(request)
     if not user or not user_is_pro(user):
         return JSONResponse({"error": "Pro plan required"}, status_code=403)
+    state = state.strip().upper()
     county = county.strip()
     q = q.strip()
     saved_only = saved.strip() == "1"
@@ -915,6 +925,9 @@ def parcels_geojson(
         "FROM listings WHERE location IS NOT NULL"
     )
     params: list = []
+    if state:
+        sql += " AND state = %s"
+        params.append(state)
     if county:
         sql += " AND county = %s"
         params.append(county)

@@ -25,6 +25,12 @@
     </div>
 
     <form id="map-filter-form" class="flex items-center gap-2 overflow-x-auto">
+      <select id="f-state" name="state" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm">
+        <option value="">All States</option>
+        {% for st_code in state_options %}
+        <option value="{{ st_code }}" {% if st_code == selected_state %}selected{% endif %}>{{ st_code }}</option>
+        {% endfor %}
+      </select>
       <select id="f-county" name="county" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm">
         <option value="">All Counties</option>
         {% for cty in counties %}
@@ -327,6 +333,7 @@
 
     async function loadParcels() {
       const params = new URLSearchParams();
+      const state = document.getElementById("f-state").value.trim();
       const county = document.getElementById("f-county").value.trim();
       const q = document.getElementById("f-q").value.trim();
       const minAcres = document.getElementById("f-min-acres").value.trim();
@@ -343,6 +350,7 @@
       const excludeSource = document.getElementById("f-exclude-source").value.trim();
       const hideDot = document.getElementById("f-hide-dot").checked;
 
+      if (state) params.set("state", state);
       if (county) params.set("county", county);
       if (q) params.set("q", q);
       if (minAcres) params.set("min_acres", minAcres);

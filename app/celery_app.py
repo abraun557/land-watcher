@@ -13,6 +13,15 @@ celery_app = Celery(
 
 celery_app.conf.timezone = "America/Chicago"
 celery_app.conf.beat_schedule = {
+    "geocode-county-centroids-every-2h": {
+        "task": "app.tasks.geocode_county_centroids",
+        "schedule": 7200.0,
+    },
+    "scrape-us-bid4assets-every-2h": {
+        "task": "app.tasks.scrape_source",
+        "schedule": 7200.0,
+        "args": ("us_bid4assets",),
+    },
     "scrape-wi-surplus-every-30-min": {
         "task": "app.tasks.scrape_source",
         "schedule": 1800.0,

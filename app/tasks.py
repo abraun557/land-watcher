@@ -37,6 +37,7 @@ VALUES (
     %(metadata)s::jsonb, %(raw_hash)s
 )
 ON CONFLICT (source_id, external_id) DO UPDATE SET
+    state = COALESCE(EXCLUDED.state, listings.state),
     county = EXCLUDED.county,
     title = EXCLUDED.title,
     parcel_id = COALESCE(EXCLUDED.parcel_id, listings.parcel_id),
@@ -51,12 +52,34 @@ ON CONFLICT (source_id, external_id) DO UPDATE SET
         ELSE 'active'
     END,
     url = EXCLUDED.url,
-    location = COALESCE(listings.location, EXCLUDED.location),
-    metadata = COALESCE(listings.metadata, '{}'::jsonb) || EXCLUDED.metadata,
+    location = CASE
+        WHEN listings.state IS DISTINCT FROM COALESCE(EXCLUDED.state, listings.state)
+          OR listings.county IS DISTINCT FROM EXCLUDED.county
+          OR listings.parcel_id IS DISTINCT FROM COALESCE(EXCLUDED.parcel_id, listings.parcel_id)
+        THEN EXCLUDED.location
+        ELSE COALESCE(listings.location, EXCLUDED.location)
+    END,
+    boundary = CASE
+        WHEN listings.state IS DISTINCT FROM COALESCE(EXCLUDED.state, listings.state)
+          OR listings.county IS DISTINCT FROM EXCLUDED.county
+          OR listings.parcel_id IS DISTINCT FROM COALESCE(EXCLUDED.parcel_id, listings.parcel_id)
+        THEN NULL
+        ELSE listings.boundary
+    END,
+    metadata = CASE
+        WHEN listings.state IS DISTINCT FROM COALESCE(EXCLUDED.state, listings.state)
+          OR listings.county IS DISTINCT FROM EXCLUDED.county
+          OR listings.parcel_id IS DISTINCT FROM COALESCE(EXCLUDED.parcel_id, listings.parcel_id)
+        THEN (COALESCE(listings.metadata, '{}'::jsonb) - ARRAY['point_geocode_attempted', 'addr_geocode_attempted', 'spatial_checked_at', 'geocode_precision']) || EXCLUDED.metadata
+        ELSE COALESCE(listings.metadata, '{}'::jsonb) || EXCLUDED.metadata
+    END,
     raw_hash = EXCLUDED.raw_hash,
     updated_at = NOW()
 WHERE listings.raw_hash IS DISTINCT FROM EXCLUDED.raw_hash
    OR (listings.location IS NULL AND EXCLUDED.location IS NOT NULL)
+   OR listings.state IS DISTINCT FROM COALESCE(EXCLUDED.state, listings.state)
+   OR listings.county IS DISTINCT FROM EXCLUDED.county
+   OR listings.parcel_id IS DISTINCT FROM COALESCE(EXCLUDED.parcel_id, listings.parcel_id)
 RETURNING (xmax = 0) AS inserted;
 """
 
@@ -151,6 +174,7 @@ def scrape_source(self, slug: str):
             alerts_sent = dispatch_alerts()
             if new_count > 0 or updated_count > 0:
                 geocode_wi_parcels.delay(limit=500)
+                geocode_county_centroids.delay()
 
             return {
                 "slug": slug,
@@ -733,3 +757,121 @@ def enrich_spatial_parcels(limit: int = 100, force: bool = False) -> dict:
     alerts_sent = dispatch_alerts() if result.get("checked", 0) > 0 else 0
     result["alerts_sent"] = alerts_sent
     return result
+
+
+STATE_FIPS = {
+    "AL": "01", "AK": "02", "AZ": "04", "AR": "05", "CA": "06", "CO": "08", "CT": "09", "DE": "10",
+    "FL": "12", "GA": "13", "HI": "15", "ID": "16", "IL": "17", "IN": "18", "IA": "19", "KS": "20",
+    "KY": "21", "LA": "22", "ME": "23", "MD": "24", "MA": "25", "MI": "26", "MN": "27", "MS": "28",
+    "MO": "29", "MT": "30", "NE": "31", "NV": "32", "NH": "33", "NJ": "34", "NM": "35", "NY": "36",
+    "NC": "37", "ND": "38", "OH": "39", "OK": "40", "OR": "41", "PA": "42", "RI": "44", "SC": "45",
+    "SD": "46", "TN": "47", "TX": "48", "UT": "49", "VT": "50", "VA": "51", "WA": "53", "WV": "54",
+    "WI": "55", "WY": "56",
+}
+TIGER_COUNTY_URL = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query"
+
+
+@celery_app.task
+def geocode_county_centroids() -> dict:
+    """Populate county-centroid coordinates via Census TIGERweb for non-WI listings missing geometry."""
+    counties_checked = 0
+    counties_matched = 0
+    updated_total = 0
+
+    with psycopg.connect(DATABASE_URL) as conn, httpx.Client(timeout=20.0) as client:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT DISTINCT state, county
+                FROM listings
+                WHERE state IS NOT NULL AND state <> 'WI'
+                  AND county IS NOT NULL AND county <> '' AND county <> 'Unknown'
+                  AND location IS NULL;
+                """
+            )
+            pairs = cur.fetchall()
+
+        for st, county in pairs:
+            fips = STATE_FIPS.get(st.upper())
+            if not fips:
+                continue
+            counties_checked += 1
+            clean_co = re.sub(r"\s+(?:County|Parish|Borough)$", "", county, flags=re.I).strip()
+            if not clean_co or clean_co.upper() == st.upper():
+                continue
+            norm_co = re.sub(r"\bSaint\b", "St.", clean_co, flags=re.I)
+            aliases = {
+                "29 PALMS": "Twentynine Palms",
+                "CAHOKIA": "Cahokia Heights",
+                "ALORTON": "Cahokia Heights",
+            }
+            norm_co = aliases.get(norm_co.upper(), norm_co)
+            sql_co = norm_co.replace("'", "''")
+
+            tiger_endpoints = [
+                (TIGER_COUNTY_URL, "county_centroid"),
+                ("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/4/query", "place_centroid"),
+                ("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/5/query", "place_centroid"),
+                ("https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Places_CouSub_ConCity_SubMCD/MapServer/1/query", "place_centroid"),
+            ]
+            lat = lon = None
+            precision = "county_centroid"
+            for ep_url, ep_prec in tiger_endpoints:
+                try:
+                    r = client.get(
+                        ep_url,
+                        params={
+                            "where": f"STATE='{fips}' AND UPPER(BASENAME)=UPPER('{sql_co}')",
+                            "outFields": "BASENAME,CENTLAT,CENTLON",
+                            "returnGeometry": "false",
+                            "f": "json",
+                        },
+                    )
+                    feats = (r.json().get("features") or []) if r.status_code == 200 else []
+                    if feats:
+                        attrs = feats[0].get("attributes") or {}
+                        lat, lon = float(attrs["CENTLAT"]), float(attrs["CENTLON"])
+                        precision = ep_prec
+                        break
+                except Exception:
+                    continue
+
+            if lat is None:
+                import time
+                try:
+                    r = client.get(
+                        "https://nominatim.openstreetmap.org/search",
+                        params={"q": f"{norm_co}, {st}, USA", "format": "json", "limit": "1"},
+                        headers={"User-Agent": "LandWatcherBot/1.0"},
+                    )
+                    time.sleep(1.1)
+                    hits = r.json() if r.status_code == 200 else []
+                    if hits:
+                        lat, lon = float(hits[0]["lat"]), float(hits[0]["lon"])
+                        precision = "place_centroid"
+                except Exception:
+                    continue
+
+            if lat is None:
+                continue
+            counties_matched += 1
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE listings
+                    SET location = ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+                        metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+                            'lat', %s::double precision, 'lon', %s::double precision, 'geocode_precision', %s::text
+                        )
+                    WHERE state = %s AND county = %s AND location IS NULL;
+                    """,
+                    (lon, lat, round(lat, 6), round(lon, 6), precision, st, county),
+                )
+                updated_total += cur.rowcount
+            conn.commit()
+
+    return {
+        "counties_checked": counties_checked,
+        "counties_matched": counties_matched,
+        "updated": updated_total,
+    }

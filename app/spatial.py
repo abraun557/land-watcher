@@ -290,6 +290,7 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     ST_YMax(ST_Expand(COALESCE(boundary, location::geometry), 0.0005))
                 FROM listings
                 WHERE COALESCE(boundary, location::geometry) IS NOT NULL
+                  AND COALESCE(metadata->>'geocode_precision', '') NOT IN ('county_centroid', 'place_centroid')
             """
             if not force:
                 sql += " AND COALESCE(metadata->>'spatial_checked_at', '') = ''"
