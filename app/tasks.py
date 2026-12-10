@@ -44,6 +44,9 @@ ON CONFLICT (source_id, external_id) DO UPDATE SET
     min_bid = EXCLUDED.min_bid,
     closing_at = EXCLUDED.closing_at,
     status = CASE
+        WHEN COALESCE(EXCLUDED.metadata->>'status', '') = 'sold'
+          OR NULLIF(EXCLUDED.metadata->>'winning_bid', '') IS NOT NULL
+          OR STRPOS(LOWER(EXCLUDED.title), '[sold') > 0 THEN 'sold'
         WHEN EXCLUDED.closing_at IS NOT NULL AND EXCLUDED.closing_at < NOW() THEN 'closed'
         ELSE 'active'
     END,
@@ -127,11 +130,20 @@ def scrape_source(self, slug: str):
                 cur.execute(
                     """
                     UPDATE listings
-                    SET status = 'closed',
+                    SET status = CASE
+                            WHEN COALESCE(metadata->>'status', '') = 'sold'
+                              OR NULLIF(metadata->>'winning_bid', '') IS NOT NULL
+                              OR STRPOS(LOWER(title), '[sold') > 0 THEN 'sold'
+                            ELSE 'closed'
+                        END,
                         updated_at = NOW()
                     WHERE status = 'active'
-                      AND closing_at IS NOT NULL
-                      AND closing_at < NOW();
+                      AND (
+                          COALESCE(metadata->>'status', '') = 'sold'
+                          OR NULLIF(metadata->>'winning_bid', '') IS NOT NULL
+                          OR STRPOS(LOWER(title), '[sold') > 0
+                          OR (closing_at IS NOT NULL AND closing_at < NOW())
+                      );
                     """
                 )
             conn.commit()
