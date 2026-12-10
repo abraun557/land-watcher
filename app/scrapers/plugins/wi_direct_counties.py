@@ -22,6 +22,7 @@ DEDICATED_COUNTIES = {
     "Douglas",
     "Forest",
     "Juneau",
+    "Manitowoc",
     "Marinette",
     "Portage",
     "Racine",
@@ -117,7 +118,7 @@ class WisconsinDirectCountiesScraper(BaseScraper):
                 text = " ".join(a.get_text(" ", strip=True).split())
                 href = a["href"].strip()
                 text_lower = text.lower()
-                if not text or text_lower in IGNORE_TEXT or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+                if (not text or text_lower in IGNORE_TEXT or any(skip in text_lower for skip in ("bid form", "bid sheet", "notification form")) or href.startswith(("#", "mailto:", "tel:", "javascript:"))):
                     continue
 
                 full_url = urljoin(page_url, href)
