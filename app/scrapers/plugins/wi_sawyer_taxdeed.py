@@ -1,8 +1,10 @@
 import io
 import re
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Optional
 from urllib.parse import urljoin
+from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests as cffi_requests
@@ -29,11 +31,50 @@ ROW_RE = re.compile(
 )
 
 
+WI_TZ = ZoneInfo("America/Chicago")
+
+
 def _to_decimal(val: str) -> Optional[Decimal]:
     try:
         return Decimal(val.replace(",", ""))
     except (InvalidOperation, AttributeError):
         return None
+
+
+def _parse_closing_at(deadline: Optional[str]) -> Optional[datetime]:
+    if not deadline:
+        return None
+    cleaned = re.sub(r"\b(\d{1,2})(?:st|nd|rd|th)\b", r"\1", deadline, flags=re.I)
+    cleaned = " ".join(cleaned.replace(",", " ").split())
+    m = re.match(
+        r"^(?P<month>[A-Za-z]+)\s+(?P<day>\d{1,2})\s+(?P<year>\d{4})"
+        r"(?:\s+at\s+(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[AP]M))?$",
+        cleaned,
+        re.I,
+    )
+    if not m:
+        return None
+    date_part = f"{m.group('month')} {m.group('day')} {m.group('year')}"
+    try:
+        base_dt = datetime.strptime(date_part, "%B %d %Y")
+    except ValueError:
+        try:
+            base_dt = datetime.strptime(date_part, "%b %d %Y")
+        except ValueError:
+            return None
+
+    if m.group("hour"):
+        hour = int(m.group("hour"))
+        minute = int(m.group("minute") or 0)
+        ampm = m.group("ampm").upper()
+        if ampm == "PM" and hour != 12:
+            hour += 12
+        elif ampm == "AM" and hour == 12:
+            hour = 0
+    else:
+        hour, minute = 16, 0
+
+    return base_dt.replace(hour=hour, minute=minute, tzinfo=WI_TZ)
 
 
 @register_scraper("wi_sawyer_taxdeed")
@@ -73,12 +114,13 @@ class WiSawyerTaxDeedScraper(BaseScraper):
 
         deadline = None
         m_dead = re.search(
-            r"ending\s+([A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?,\s+\d{4}(?:,?\s+at\s+\d+\s*[AP]M)?)",
+            r"ending\s+([A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?,\s+\d{4}(?:,?\s+at\s+\d{1,2}(?::\d{2})?\s*[AP]M)?)",
             full_text,
             re.I,
         )
         if m_dead:
             deadline = m_dead.group(1).strip()
+        closing_at = _parse_closing_at(deadline)
 
         listings: list[NormalizedListing] = []
         seen_tax_ids: set[str] = set()
@@ -114,6 +156,7 @@ class WiSawyerTaxDeedScraper(BaseScraper):
                     parcel_id=legacy_pin,
                     acreage=_to_decimal(m.group("acreage")),
                     min_bid=_to_decimal(m.group("min_bid")),
+                    closing_at=closing_at,
                     metadata=meta,
                 )
             )
