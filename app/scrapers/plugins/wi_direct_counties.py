@@ -26,6 +26,7 @@ DEDICATED_COUNTIES = {
     "Marinette",
     "Portage",
     "Racine",
+    "Richland",
     "Sawyer",
     "St. Croix",
     "Waukesha",

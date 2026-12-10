@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 from app.models import NormalizedListing
 from app.scrapers.base import BaseScraper, register_scraper
 
-TITLE_KEYWORDS = ("real estate", "tax delinquent", "tax deed", "vacant land")
+TITLE_KEYWORDS = ("real estate", "tax delinquent", "tax deed", "vacant land", "surplus land", "land auction")
 DATE_RE = r"[A-Z][a-z]{2}\s+\d{1,2},\s+\d{4}\s+\d{1,2}:\d{2}\s+[AP]M"
 BID_RE = re.compile(
     r"(?:Required\s+Opening\s+Bid|Opening\s+Bid|Minimum\s+Bid|Current\s+Bid)\s*:\s*\$([\d,]+(?:\.\d{2})?)",
