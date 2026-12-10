@@ -43,6 +43,10 @@ ON CONFLICT (source_id, external_id) DO UPDATE SET
     acreage = COALESCE(EXCLUDED.acreage, listings.acreage),
     min_bid = EXCLUDED.min_bid,
     closing_at = EXCLUDED.closing_at,
+    status = CASE
+        WHEN EXCLUDED.closing_at IS NOT NULL AND EXCLUDED.closing_at < NOW() THEN 'closed'
+        ELSE 'active'
+    END,
     url = EXCLUDED.url,
     location = COALESCE(listings.location, EXCLUDED.location),
     metadata = COALESCE(listings.metadata, '{}'::jsonb) || EXCLUDED.metadata,
@@ -119,6 +123,16 @@ def scrape_source(self, slug: str):
                     WHERE id = %s;
                     """,
                     (len(listings), new_count, updated_count, duration_ms, source_id),
+                )
+                cur.execute(
+                    """
+                    UPDATE listings
+                    SET status = 'closed',
+                        updated_at = NOW()
+                    WHERE status = 'active'
+                      AND closing_at IS NOT NULL
+                      AND closing_at < NOW();
+                    """
                 )
             conn.commit()
 
