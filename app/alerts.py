@@ -73,7 +73,10 @@ def ensure_alert_rule_columns(cur) -> None:
             ADD COLUMN IF NOT EXISTS require_any_public_access BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS raw_land_only BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS max_bid_to_fmv_pct NUMERIC,
-            ADD COLUMN IF NOT EXISTS min_deal_score INTEGER;
+            ADD COLUMN IF NOT EXISTS min_deal_score INTEGER,
+            ADD COLUMN IF NOT EXISTS source_slug TEXT,
+            ADD COLUMN IF NOT EXISTS exclude_source TEXT,
+            ADD COLUMN IF NOT EXISTS hide_dot BOOLEAN NOT NULL DEFAULT FALSE;
         """
     )
 
@@ -233,6 +236,34 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
                OR (
                    (NULLIF(l.metadata->>'spatial_checked_at', '') IS NOT NULL OR COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE)
                    AND ({DEAL_SCORE_EXPR}) >= r.min_deal_score
+               )
+             )
+         AND (
+               NULLIF(TRIM(COALESCE(r.source_slug, '')), '') IS NULL
+               OR EXISTS (
+                   SELECT 1 FROM sources src
+                   WHERE src.id = l.source_id
+                     AND LOWER(src.slug) = LOWER(TRIM(r.source_slug))
+               )
+             )
+         AND (
+               NOT COALESCE(r.hide_dot, FALSE)
+               OR NOT EXISTS (
+                   SELECT 1 FROM sources src
+                   WHERE src.id = l.source_id
+                     AND LOWER(src.slug) = 'wi_dot_surplus'
+               )
+             )
+         AND (
+               NULLIF(TRIM(COALESCE(r.exclude_source, '')), '') IS NULL
+               OR NOT EXISTS (
+                   SELECT 1 FROM sources src
+                   WHERE src.id = l.source_id
+                     AND LOWER(src.slug) = ANY(
+                         SELECT LOWER(TRIM(x))
+                         FROM unnest(string_to_array(r.exclude_source, ',')) AS x
+                         WHERE TRIM(x) <> ''
+                     )
                )
              )
         LEFT JOIN alert_deliveries d

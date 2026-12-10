@@ -351,11 +351,22 @@
           </label>
           <input type="number" name="max_bid_to_fmv_pct" min="1" max="200" step="5" placeholder="Max FMV %" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs w-28" />
           <input type="number" name="min_deal_score" min="0" max="100" step="5" placeholder="Min score" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs w-28" />
+          <select name="source_slug" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs">
+            <option value="">Any Source</option>
+            {% for s_slug, s_name in source_options %}
+            <option value="{{ s_slug }}">{{ s_slug }}</option>
+            {% endfor %}
+          </select>
+          <input type="text" name="exclude_source" placeholder="Exclude slug(s)..." class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs w-36" />
+          <label class="flex items-center gap-1.5 text-xs bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 cursor-pointer">
+            <input type="checkbox" name="hide_dot" value="1" class="accent-amber-400" />
+            <span>Hide WisDOT</span>
+          </label>
         </div>
       </form>
 
       <div class="space-y-2">
-        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption, r_max_wetland, r_no_flood, r_any_pub, r_raw_only, r_max_fmv_pct, r_min_score in rules %}
+        {% for r_id, r_name, r_state, r_county, r_max_bid, r_channel, r_target, r_trigger, r_min_acreage, r_public, r_mfl, r_road, r_redemption, r_max_wetland, r_no_flood, r_any_pub, r_raw_only, r_max_fmv_pct, r_min_score, r_source_slug, r_exclude_source, r_hide_dot in rules %}
         <div class="flex items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-sm">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <span class="font-medium">{{ r_name }}</span>
@@ -389,6 +400,15 @@
             {% endif %}
             {% if r_redemption %}
             <span class="text-xs bg-purple-950 text-purple-300 border border-purple-800 px-2 py-0.5 rounded">Includes Redemption</span>
+            {% endif %}
+            {% if r_source_slug %}
+            <span class="text-xs bg-indigo-950 text-indigo-300 border border-indigo-800 px-2 py-0.5 rounded">Source: {{ r_source_slug }}</span>
+            {% endif %}
+            {% if r_hide_dot %}
+            <span class="text-xs bg-amber-950 text-amber-300 border border-amber-800 px-2 py-0.5 rounded">No WisDOT</span>
+            {% endif %}
+            {% if r_exclude_source %}
+            <span class="text-xs bg-rose-950 text-rose-300 border border-rose-800 px-2 py-0.5 rounded">Excl: {{ r_exclude_source }}</span>
             {% endif %}
             <span class="text-xs bg-amber-950 text-amber-300 px-2 py-0.5 rounded">{{ '24h End' if r_trigger == 'ending_24h' else ('New' if r_trigger == 'new' else 'New + 24h') }}</span>
             <span class="text-xs bg-slate-800 px-2 py-0.5 rounded uppercase">{{ r_channel }}</span>
