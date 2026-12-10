@@ -15,6 +15,22 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
+DEDICATED_COUNTIES = {
+    "Ashland",
+    "Chippewa",
+    "Dane",
+    "Douglas",
+    "Forest",
+    "Juneau",
+    "Marinette",
+    "Portage",
+    "Racine",
+    "Sawyer",
+    "St. Croix",
+    "Waukesha",
+    "Wood",
+}
+
 LINK_KEYWORDS = (
     "available property",
     "available parcel",
@@ -27,6 +43,15 @@ LINK_KEYWORDS = (
     "for sale",
     "bid packet",
     "sale list",
+    "foreclos",
+    "delinquent",
+    "in rem",
+    "in-rem",
+    "sealed bid",
+    "minimum bid",
+    "notice of sale",
+    "real estate sale",
+    "surplus property",
 )
 
 IGNORE_TEXT = {
@@ -35,6 +60,8 @@ IGNORE_TEXT = {
     "bid form",
     "details",
     "more info",
+    "instructions to bidders",
+    "frequently asked questions",
 }
 
 
@@ -46,10 +73,12 @@ class WisconsinDirectCountiesScraper(BaseScraper):
         counties = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
         results: list[dict] = []
         for entry in counties:
+            if entry["county"] in DEDICATED_COUNTIES:
+                continue
             try:
-                resp = self.client.get(entry["url"], headers=HEADERS, follow_redirects=True)
+                resp = self.client.get(entry["url"], headers=HEADERS, follow_redirects=True, timeout=15.0)
                 if resp.status_code == 403:
-                    cf_resp = cf_requests.get(entry["url"], impersonate="chrome", timeout=10)
+                    cf_resp = cf_requests.get(entry["url"], impersonate="chrome", timeout=15)
                     cf_resp.raise_for_status()
                     results.append(
                         {

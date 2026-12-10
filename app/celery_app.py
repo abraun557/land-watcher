@@ -108,4 +108,19 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=40, hour=7),
         "args": ("wi_wood_taxdeed",),
     },
+    "scrape-wi-portage-taxdeed-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=45, hour=7),
+        "args": ("wi_portage_taxdeed",),
+    },
+    "scrape-wi-juneau-taxdeed-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=50, hour=7),
+        "args": ("wi_juneau_taxdeed",),
+    },
+    "scrape-wi-milwaukee-county-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=55, hour=7),
+        "args": ("wi_milwaukee_county",),
+    },
 }
