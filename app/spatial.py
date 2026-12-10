@@ -38,6 +38,7 @@ FLOODPLAIN_ENDPOINTS = [
 
 ELECTRIC_UTILITY_ENDPOINTS = [
     "https://webportal.co.marquette.wi.us/publicags/rest/services/Spillman/SpillmanZonesPro/FeatureServer/6/query",
+    "https://gis.co.pierce.wi.us/arcgis/rest/services/Pierce_Public_BaseData/MapServer/45/query",
 ]
 
 
@@ -412,7 +413,7 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                 for ep in ELECTRIC_UTILITY_ENDPOINTS:
                     for feat in _query_arcgis_features(client, ep, bbox):
                         props = feat.get("properties") or {}
-                        u_name = _extract_label(props, ("Name", "NAME", "UTILITY", "PROVIDER", "ELECTRIC"))
+                        u_name = _extract_label(props, ("Name", "NAME", "UTIL_LAB", "UTILITY", "PROVIDER", "ELECTRIC"))
                         if u_name and (
                             feat.get("geometry") is None
                             or _within_meters(cur, parcel_geojson, feat.get("geometry"), 50.0)
