@@ -36,6 +36,10 @@ FLOODPLAIN_ENDPOINTS = [
     "https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_Flood_Hazard_Reduced_Set_gdb/FeatureServer/0/query",
 ]
 
+ELECTRIC_UTILITY_ENDPOINTS = [
+    "https://webportal.co.marquette.wi.us/publicags/rest/services/Spillman/SpillmanZonesPro/FeatureServer/6/query",
+]
+
 
 def _esri_geom_to_geojson(geom: dict | None) -> dict | None:
     if not isinstance(geom, dict):
@@ -402,6 +406,24 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     cur, parcel_geojson, flood_feats, ("FLD_ZONE",)
                 )
 
+                utility_name = ""
+                utility_contact = ""
+                utility_url = ""
+                for ep in ELECTRIC_UTILITY_ENDPOINTS:
+                    for feat in _query_arcgis_features(client, ep, bbox):
+                        props = feat.get("properties") or {}
+                        u_name = _extract_label(props, ("Name", "NAME", "UTILITY", "PROVIDER", "ELECTRIC"))
+                        if u_name and (
+                            feat.get("geometry") is None
+                            or _within_meters(cur, parcel_geojson, feat.get("geometry"), 50.0)
+                        ):
+                            utility_name = u_name
+                            utility_contact = _extract_label(props, ("Contact", "CONTACT", "PHONE"))
+                            utility_url = _extract_label(props, ("URL", "Url", "url", "WEBSITE"))
+                            break
+                    if utility_name:
+                        break
+
                 patch = {
                     "borders_public_land": borders_public,
                     "public_land_name": public_name,
@@ -414,6 +436,9 @@ def tag_parcels_spatial(limit: int = 500, force: bool = False) -> dict:
                     "in_floodplain": in_floodplain,
                     "floodplain_pct": floodplain_pct,
                     "flood_zones": flood_zones,
+                    "electric_utility": utility_name,
+                    "electric_utility_contact": utility_contact,
+                    "electric_utility_url": utility_url,
                     "spatial_checked_at": datetime.now(timezone.utc).isoformat(),
                     **v12_patch,
                 }

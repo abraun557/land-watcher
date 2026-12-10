@@ -169,6 +169,21 @@
               <div class="text-xs text-slate-400">Property Class</div>
               <div class="font-medium text-slate-200 mt-0.5">{{ p.prop_class_label or '—' }}</div>
             </div>
+            <div class="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3 sm:col-span-2">
+              <div class="text-xs text-slate-400">Electric Utility</div>
+              <div class="font-medium text-slate-200 mt-0.5 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {% if p.electric_utility %}
+                    {{ p.electric_utility }}{% if p.electric_utility_contact %} · <span class="font-mono text-xs text-slate-400">{{ p.electric_utility_contact }}</span>{% endif %}
+                  {% else %}
+                    —
+                  {% endif %}
+                </span>
+                {% if p.electric_utility_url %}
+                <a href="{{ p.electric_utility_url }}" target="_blank" rel="noopener" class="text-xs text-teal-400 hover:text-teal-300">Utility Site ↗</a>
+                {% endif %}
+              </div>
+            </div>
           </div>
         </div>
       </div>
