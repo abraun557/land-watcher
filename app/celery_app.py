@@ -18,6 +18,11 @@ celery_app.conf.beat_schedule = {
         "schedule": 1800.0,
         "args": ("wi_surplus",),
     },
+    "enrich-spatial-every-15-min": {
+        "task": "app.tasks.enrich_spatial_parcels",
+        "schedule": 900.0,
+        "args": (100, False),
+    },
     "scrape-wi-dor-daily": {
         "task": "app.tasks.scrape_source",
         "schedule": crontab(minute=0, hour=6),
@@ -38,15 +43,10 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=25, hour=6),
         "args": ("wi_forest_pdf",),
     },
-    "scrape-wi-sawyer-pdf-daily": {
+    "scrape-wi-sawyer-taxdeed-daily": {
         "task": "app.tasks.scrape_source",
         "schedule": crontab(minute=30, hour=6),
-        "args": ("wi_sawyer_pdf",),
-    },
-    "enrich-spatial-every-15-min": {
-        "task": "app.tasks.enrich_spatial_parcels",
-        "schedule": 900.0,
-        "args": (100, False),
+        "args": ("wi_sawyer_taxdeed",),
     },
     "scrape-wi-ashland-pdf-daily": {
         "task": "app.tasks.scrape_source",
@@ -63,15 +63,15 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=45, hour=6),
         "args": ("wi_chippewa_pdf",),
     },
-    "scrape-wi-waukesha-pdf-daily": {
+    "scrape-wi-waukesha-taxdeed-daily": {
         "task": "app.tasks.scrape_source",
         "schedule": crontab(minute=50, hour=6),
-        "args": ("wi_waukesha_pdf",),
+        "args": ("wi_waukesha_taxdeed",),
     },
-    "scrape-wi-bcpl-daily": {
+    "scrape-wi-bcpl-surplus-daily": {
         "task": "app.tasks.scrape_source",
         "schedule": crontab(minute=55, hour=6),
-        "args": ("wi_bcpl",),
+        "args": ("wi_bcpl_surplus",),
     },
     "scrape-wi-hansen-re-daily": {
         "task": "app.tasks.scrape_source",
@@ -82,5 +82,30 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.scrape_source",
         "schedule": crontab(minute=15, hour=7),
         "args": ("wi_dot_surplus",),
+    },
+    "scrape-wi-dane-taxdeed-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=20, hour=7),
+        "args": ("wi_dane_taxdeed",),
+    },
+    "scrape-wi-milwaukee-dcd-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=25, hour=7),
+        "args": ("wi_milwaukee_dcd",),
+    },
+    "scrape-wi-racine-taxdeed-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=30, hour=7),
+        "args": ("wi_racine_taxdeed",),
+    },
+    "scrape-wi-stcroix-taxdeed-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=35, hour=7),
+        "args": ("wi_stcroix_taxdeed",),
+    },
+    "scrape-wi-wood-taxdeed-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=40, hour=7),
+        "args": ("wi_wood_taxdeed",),
     },
 }
