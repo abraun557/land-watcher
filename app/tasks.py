@@ -307,7 +307,7 @@ def _geocode_point_parcels(conn, client: httpx.Client, limit: int = 200) -> tupl
 
     for lid, county, lon, lat in rows:
         checked += 1
-        county_upper = (county or "").strip().upper().replace("'", "")
+        county_upper = re.sub(r"[^A-Za-z\s]", "", (county or "")).strip().upper()
         try:
             resp = client.get(
                 WI_PARCELS_QUERY_URL,
@@ -406,28 +406,38 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
         by_county: dict[str, list[tuple[int, list[str]]]] = {}
         for lid, county, pin, alt_pin in rows:
             candidates: list[str] = []
+            county_up = re.sub(r"[^A-Za-z\s]", "", (county or "")).strip().upper()
             for raw in (pin, alt_pin):
                 if not raw:
                     continue
                 cleaned = raw.strip()
-                stripped = cleaned.replace("-", "").replace(".", "").replace(" ", "")
-                extra = []
-                county_up = county.strip().upper()
-                if county_up == "WAUKESHA":
-                    m_wk = re.match(r"^([A-Z]{3})(\d+)$", stripped.upper())
-                    if m_wk:
-                        pfx, digs = m_wk.group(1), m_wk.group(2)
-                        extra.extend([f"{pfx} {digs}", f"{pfx[:2]} {pfx[2]}{digs}"])
-                    m_wk4 = re.match(r"^([A-Z]{4})(\d{8,})$", stripped.upper())
-                    if m_wk4:
-                        extra.append(stripped.upper()[:-3])
-                elif county_up == "PRICE" and "-" in cleaned:
-                    extra.append(cleaned.split("-", 1)[0].strip())
-                for cand in (cleaned, stripped, *extra):
-                    if cand and cand not in candidates:
-                        candidates.append(cand)
+                split_toks = [
+                    t for t in re.split(r"[\s,;()]+", cleaned)
+                    if len(re.sub(r"[^A-Za-z0-9]", "", t)) >= 5
+                ]
+                tokens = split_toks if len(split_toks) > 1 else [cleaned]
+                for tok in tokens:
+                    stripped = re.sub(r"[^A-Za-z0-9]", "", tok)
+                    extra = []
+                    if county_up == "WAUKESHA":
+                        m_wk = re.match(r"^([A-Z]{3})(\d+)$", stripped.upper())
+                        if m_wk:
+                            pfx, digs = m_wk.group(1), m_wk.group(2)
+                            extra.extend([f"{pfx} {digs}", f"{pfx[:2]} {pfx[2]}{digs}"])
+                        m_wk4 = re.match(r"^([A-Z]{4})(\d{8,})$", stripped.upper())
+                        if m_wk4:
+                            extra.append(stripped.upper()[:-3])
+                    elif county_up == "PRICE" and "-" in tok:
+                        prefix = tok.split("-", 1)[0].strip()
+                        if len(re.sub(r"[^A-Za-z0-9]", "", prefix)) >= 5:
+                            extra.append(prefix)
+                    elif county_up == "SAWYER" and stripped.isdigit() and len(stripped) < 12:
+                        extra.append(stripped.zfill(12))
+                    for cand in (tok, stripped, *extra):
+                        if cand and cand not in candidates:
+                            candidates.append(cand)
             if candidates:
-                by_county.setdefault(county.strip().upper(), []).append((lid, candidates))
+                by_county.setdefault(county_up, []).append((lid, candidates))
 
         with httpx.Client(timeout=60.0) as client:
             for county_upper, items in by_county.items():
@@ -439,14 +449,16 @@ def geocode_wi_parcels(limit: int = 500) -> dict:
                         for cand in cands:
                             pin_map[cand] = lid
                     in_clause = ",".join(f"'{p.replace(chr(39), '')}'" for p in pin_map)
+                    pin_filter = f"(PARCELID IN ({in_clause}) OR TAXPARCELID IN ({in_clause}))"
                     where = (
-                        f"CONAME = '{county_upper}' "
-                        f"AND (PARCELID IN ({in_clause}) OR TAXPARCELID IN ({in_clause}))"
+                        f"CONAME = '{county_upper}' AND {pin_filter}"
+                        if county_upper and county_upper != "STATEWIDE"
+                        else pin_filter
                     )
 
-                    resp = client.get(
+                    resp = client.post(
                         WI_PARCELS_QUERY_URL,
-                        params={
+                        data={
                             "where": where,
                             "outFields": "PARCELID,TAXPARCELID,PROPCLASS,CNTASSDVALUE,GISACRES",
                             "returnGeometry": "true",

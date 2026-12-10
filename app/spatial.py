@@ -193,9 +193,10 @@ def _to_float(val):
 def _extract_pin(title: str, meta: dict) -> str:
     for key in ("pin", "parcel_id", "tax_parcel_id"):
         raw = str(meta.get(key) or "").strip()
-        cleaned = re.sub(r"[^A-Za-z0-9]", "", raw)
-        if len(cleaned) >= 5:
-            return cleaned
+        for tok in re.split(r"[\s,;()]+", raw):
+            cleaned = re.sub(r"[^A-Za-z0-9]", "", tok)
+            if len(cleaned) >= 5:
+                return cleaned
     m = re.search(r"\b(?:PIN|PARCEL(?:\s+ID)?)[:#\s]+([A-Za-z0-9\-\.]{5,})", title or "", re.I)
     if m:
         return re.sub(r"[^A-Za-z0-9]", "", m.group(1))
@@ -211,8 +212,9 @@ def _lookup_v12_parcel(client: httpx.Client, county: str, title: str, meta: dict
     pin = _extract_pin(title, meta)
     features = []
 
-    if co and pin:
-        where = f"CONAME = '{co}' AND (PARCELID LIKE '%{pin}%' OR TAXPARCELID LIKE '%{pin}%')"
+    if pin:
+        pin_like = f"(PARCELID LIKE '%{pin}%' OR TAXPARCELID LIKE '%{pin}%')"
+        where = f"CONAME = '{co}' AND {pin_like}" if (co and co != "STATEWIDE") else pin_like
         try:
             resp = client.get(
                 WI_PARCELS_V12_ENDPOINT,
