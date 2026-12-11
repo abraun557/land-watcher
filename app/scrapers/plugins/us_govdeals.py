@@ -13,6 +13,14 @@ MAESTRO_API_KEY = "af93060f-337e-428c-87b8-c74b5837d6cd"
 EXCLUDE_CATEGORIES = {"980"}
 
 
+def _parse_parcel_id(text: str) -> Optional[str]:
+    m = re.search(
+        r"(?:parcel(?:\s*(?:id|no|number|#))?|apn|pin|tax\s*id)\s*[:#-]?\s*([A-Z0-9]{1,4}(?:-[A-Z0-9]{2,6}){2,6})",
+        text or "",
+        re.I,
+    )
+    return m.group(1).strip() if m else None
+
 def _parse_acreage(text: str) -> Optional[Decimal]:
     m = re.search(r"(\d+(?:\.\d+)?)\s*(?:\+/-\s*)?(?:acres?|ac\.?)\b", text or "", re.I)
     return Decimal(m.group(1)) if m else None
@@ -41,32 +49,41 @@ class UsGovDealsScraper(BaseScraper):
             "Referer": "https://www.govdeals.com/",
         }
         all_results = []
-        for page in (1, 2, 3):
-            payload = {
-                "categoryIds": "",
-                "businessId": "GD",
-                "searchText": "*",
-                "isQAL": False,
-                "page": page,
-                "displayRows": 100,
-                "sortField": "adate",
-                "sortOrder": "desc",
-                "sessionId": str(uuid.uuid4()),
-                "requestType": "search",
-                "responseStyle": "json",
-                "facets": ["categoryName", "state"],
-                "facetsFilter": [
-                    '{!tag=product_category_external_id}product_category_external_id:"t11"',
-                ],
-            }
-            resp = self.client.post(MAESTRO_URL, json=payload, headers=headers, timeout=20.0)
-            resp.raise_for_status()
-            batch = resp.json().get("assetSearchResults") or []
-            if not batch:
-                break
-            all_results.extend(batch)
-            if len(batch) < 100:
-                break
+        seen_ids = set()
+        filter_sets = [
+            ['{!tag=product_category_external_id}product_category_external_id:"t11"'],
+            ['{!tag=product_category_external_id}product_category_external_id:"t11"', '{!tag=state}state:"FL"'],
+        ]
+        for ffilter in filter_sets:
+            max_pages = 8 if len(ffilter) == 1 else 5
+            for page in range(1, max_pages + 1):
+                payload = {
+                    "categoryIds": "",
+                    "businessId": "GD",
+                    "searchText": "*",
+                    "isQAL": False,
+                    "page": page,
+                    "displayRows": 100,
+                    "sortField": "adate",
+                    "sortOrder": "desc",
+                    "sessionId": str(uuid.uuid4()),
+                    "requestType": "search",
+                    "responseStyle": "json",
+                    "facets": ["categoryName", "state"],
+                    "facetsFilter": ffilter,
+                }
+                resp = self.client.post(MAESTRO_URL, json=payload, headers=headers, timeout=20.0)
+                resp.raise_for_status()
+                batch = resp.json().get("assetSearchResults") or []
+                if not batch:
+                    break
+                for row in batch:
+                    key = f"{row.get('accountId')}-{row.get('assetId')}"
+                    if key not in seen_ids:
+                        seen_ids.add(key)
+                        all_results.append(row)
+                if len(batch) < 100:
+                    break
         return json.dumps({"assetSearchResults": all_results})
 
     def parse(self, raw_data: str) -> list[NormalizedListing]:
@@ -99,10 +116,14 @@ class UsGovDealsScraper(BaseScraper):
             lat = item.get("latitude")
             lon = item.get("longitude")
 
+            addr_parts = [str(item.get("locationAddress1") or "").strip(), str(item.get("locationAddress2") or "").strip()]
+            street_addr = ", ".join(x for x in addr_parts if x)
             meta = {
                 "seller": item.get("displaySellerName") or item.get("companyName"),
                 "city": item.get("locationCity"),
                 "zip": item.get("locationZip"),
+                "address": street_addr or None,
+                "description": desc[:4000] if desc else None,
                 "category": item.get("categoryDescription"),
                 "lot_number": item.get("lotNumber"),
             }
@@ -118,6 +139,7 @@ class UsGovDealsScraper(BaseScraper):
                     state=st,
                     county=(item.get("locationCity") or st).strip(),
                     min_bid=price,
+                    parcel_id=_parse_parcel_id(f"{title} {desc}"),
                     acreage=_parse_acreage(f"{title} {desc}"),
                     closing_at=_parse_iso_dt(item.get("assetAuctionEndDateUtc")),
                     latitude=float(lat) if lat is not None else None,
