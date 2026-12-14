@@ -167,4 +167,9 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=55, hour=8),
         "args": ("nh_tax_deed",),
     },
+    "scrape-pa-tax-claim-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=5, hour=9),
+        "args": ("pa_tax_claim",),
+    },
 }
