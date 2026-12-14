@@ -52,6 +52,13 @@ STATE_PARCEL_ENDPOINTS = {
         {'name': 'NYS Tax Parcels Public', 'url': 'https://services6.arcgis.com/EbVsqZ18sv1kVJ3k/arcgis/rest/services/NYS_Tax_Parcels_Public/FeatureServer/1/query', 'pin_fields': ['SWIS', 'PARCEL_ADDR', 'PRINT_KEY', 'SBL'], 'county_field': 'COUNTY_NAME', 'acres_field': 'ACRES'}
     ],
     "PA": [
+        {
+            "name": "Schuylkill County PA Parcels",
+            "url": "https://services.co.schuylkill.pa.us/arcgis/rest/services/Hosted/Parcels/FeatureServer/0/query",
+            "pin_fields": ["taxidnumbe"],
+            "county_field": None,
+            "acres_field": "cama_acres",
+        },
         {'name': 'Pike County PA Parcels (PASDA) (Pike County Parcels 202611)', 'url': 'https://mapservices.pasda.psu.edu/server/rest/services/pasda/PikeCounty/MapServer/1/query', 'pin_fields': ['MAP_ID'], 'county_field': None, 'acres_field': ''},
         {'name': 'Monroe County PA Parcels (PASDA) (Monroe County Parcels 202203)', 'url': 'https://mapservices.pasda.psu.edu/server/rest/services/pasda/MonroeCounty/MapServer/1/query', 'pin_fields': ['MAPNUMBER'], 'county_field': None, 'acres_field': ''}
     ],
