@@ -12,19 +12,56 @@ from curl_cffi import requests as cffi_requests
 from app.models import NormalizedListing
 from app.scrapers.base import BaseScraper, register_scraper
 
-FL_COUNTIES: dict[str, str] = {
-    "putnam": "Putnam",
-    "highlands": "Highlands",
-    "marion": "Marion",
-    "polk": "Polk",
-    "volusia": "Volusia",
-    "lake": "Lake",
-    "citrus": "Citrus",
-    "charlotte": "Charlotte",
-    "alachua": "Alachua",
-    "hernando": "Hernando",
-    "lee": "Lee",
-    "pasco": "Pasco",
+FL_COUNTIES: dict[str, tuple[str, str]] = {
+    # Standard *.realtaxdeed.com portals (37 counties)
+    "alachua": ("Alachua", "realtaxdeed.com"),
+    "bay": ("Bay", "realtaxdeed.com"),
+    "broward": ("Broward", "realtaxdeed.com"),
+    "calhoun": ("Calhoun", "realtaxdeed.com"),
+    "citrus": ("Citrus", "realtaxdeed.com"),
+    "clay": ("Clay", "realtaxdeed.com"),
+    "collier": ("Collier", "realtaxdeed.com"),
+    "duval": ("Duval", "realtaxdeed.com"),
+    "escambia": ("Escambia", "realtaxdeed.com"),
+    "flagler": ("Flagler", "realtaxdeed.com"),
+    "gilchrist": ("Gilchrist", "realtaxdeed.com"),
+    "hardee": ("Hardee", "realtaxdeed.com"),
+    "hendry": ("Hendry", "realtaxdeed.com"),
+    "hernando": ("Hernando", "realtaxdeed.com"),
+    "highlands": ("Highlands", "realtaxdeed.com"),
+    "hillsborough": ("Hillsborough", "realtaxdeed.com"),
+    "indian-river": ("Indian River", "realtaxdeed.com"),
+    "jackson": ("Jackson", "realtaxdeed.com"),
+    "lake": ("Lake", "realtaxdeed.com"),
+    "lee": ("Lee", "realtaxdeed.com"),
+    "leon": ("Leon", "realtaxdeed.com"),
+    "levy": ("Levy", "realtaxdeed.com"),
+    "marion": ("Marion", "realtaxdeed.com"),
+    "martin": ("Martin", "realtaxdeed.com"),
+    "nassau": ("Nassau", "realtaxdeed.com"),
+    "okeechobee": ("Okeechobee", "realtaxdeed.com"),
+    "orange": ("Orange", "realtaxdeed.com"),
+    "osceola": ("Osceola", "realtaxdeed.com"),
+    "palmbeach": ("Palm Beach", "realtaxdeed.com"),
+    "pasco": ("Pasco", "realtaxdeed.com"),
+    "pinellas": ("Pinellas", "realtaxdeed.com"),
+    "polk": ("Polk", "realtaxdeed.com"),
+    "putnam": ("Putnam", "realtaxdeed.com"),
+    "santarosa": ("Santa Rosa", "realtaxdeed.com"),
+    "sarasota": ("Sarasota", "realtaxdeed.com"),
+    "seminole": ("Seminole", "realtaxdeed.com"),
+    "stjohns": ("St. Johns", "realtaxdeed.com"),
+    "suwannee": ("Suwannee", "realtaxdeed.com"),
+    "volusia": ("Volusia", "realtaxdeed.com"),
+    "wakulla": ("Wakulla", "realtaxdeed.com"),
+    "washington": ("Washington", "realtaxdeed.com"),
+    # Counties hosting Tax Deed sales on *.realforeclose.com (6 counties)
+    "brevard": ("Brevard", "realforeclose.com"),
+    "charlotte": ("Charlotte", "realforeclose.com"),
+    "manatee": ("Manatee", "realforeclose.com"),
+    "miamidade": ("Miami-Dade", "realforeclose.com"),
+    "stlucie": ("St. Lucie", "realforeclose.com"),
+    "walton": ("Walton", "realforeclose.com"),
 }
 
 ET_TZ = ZoneInfo("America/New_York")
@@ -97,8 +134,8 @@ class FlRealTaxDeedScraper(BaseScraper):
         results: list[dict] = []
 
         with cffi_requests.Session(impersonate="chrome", timeout=20) as s:
-            for sub, county_name in FL_COUNTIES.items():
-                origin = f"https://{sub}.realtaxdeed.com"
+            for sub, (county_name, domain) in FL_COUNTIES.items():
+                origin = f"https://{sub}.{domain}"
                 auction_days: dict[str, str] = {}
 
                 for m_dt in cal_months:
