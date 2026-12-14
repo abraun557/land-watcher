@@ -289,7 +289,7 @@ class MaineTaxAcquiredScraper(BaseScraper):
             self._parse_mcallister_muni(raw_data.get("mcallister_muni") or ""),
             self._parse_onpoint_ut(raw_data.get("onpoint_ut") or ""),
             self._parse_govdeals_me(raw_data.get("govdeals_me") or ""),
-            self._parse_municibid_re(raw_data.get("municibid_re") or ""),
+            self._parse_municibid_me(raw_data.get("municibid_re") or ""),
         ):
             for item in batch:
                 if item.external_id not in seen:
