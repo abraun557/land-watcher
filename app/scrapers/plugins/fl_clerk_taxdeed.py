@@ -14,18 +14,21 @@ from curl_cffi import requests as cffi_requests
 from app.models import NormalizedListing
 from app.scrapers.base import BaseScraper, register_scraper
 
+# Kerigan Marketing Associates (KMA) WordPress REST API (/wp-json/kma/v1/taxdeeds)
+KMA_PORTALS: list[dict[str, str]] = [
+    {"county": "Dixie", "base_url": "https://dixieclerk.com"},
+    {"county": "Franklin", "base_url": "https://www.franklinclerk.com"},
+    {"county": "Jefferson", "base_url": "https://www.jeffersonclerk.com"},
+    {"county": "Liberty", "base_url": "https://libertyclerk.com"},
+    {"county": "Madison", "base_url": "https://www.madisonclerk.com"},
+    {"county": "Taylor", "base_url": "https://www.taylorclerk.com"},
+]
+
+# Non-KMA Clerk of Court HTML/PDF portals
 CLERK_PORTALS: list[dict[str, str]] = [
     {
         "county": "Gulf",
         "url": "https://www.gulfclerk.com/courts/tax-deeds/",
-    },
-    {
-        "county": "Dixie",
-        "url": "https://dixieclerk.com/departments-services/court-services/tax-deed-sales/",
-    },
-    {
-        "county": "Franklin",
-        "url": "https://www.franklinclerk.com/courts/tax-deeds/",
     },
     {
         "county": "Bradford",
@@ -51,26 +54,49 @@ _MULTI_PARCEL_RE = re.compile(
 
 
 def _parse_money(text: str) -> Decimal | None:
-    m = _MONEY_RE.search(text or "")
-    if not m:
+    if not text:
         return None
+    cleaned = str(text).replace("$", "").replace(",", "").strip()
     try:
-        return Decimal(m.group(1).replace(",", ""))
+        val = Decimal(cleaned)
+        return val if val > 0 else None
     except Exception:
-        return None
+        m = _MONEY_RE.search(str(text))
+        if not m:
+            return None
+        try:
+            return Decimal(m.group(1).replace(",", ""))
+        except Exception:
+            return None
 
 
 def _parse_sale_date(text: str) -> datetime | None:
-    m = _DATE_RE.search(text or "")
-    if not m:
+    if not text:
         return None
-    raw = m.group(1)
-    for fmt in ("%m/%d/%Y", "%m/%d/%y"):
+    raw = str(text).strip()
+    for fmt in (
+        "%b %d, %Y %I:%M %p",
+        "%B %d, %Y %I:%M %p",
+        "%b %d, %Y",
+        "%B %d, %Y",
+        "%m/%d/%Y",
+        "%m/%d/%y",
+    ):
         try:
             dt = datetime.strptime(raw, fmt)
-            return dt.replace(hour=16, minute=0, tzinfo=timezone.utc)
+            if dt.hour == 0 and dt.minute == 0:
+                dt = dt.replace(hour=16, minute=0)
+            return dt.replace(tzinfo=timezone.utc)
         except ValueError:
             continue
+    m = _DATE_RE.search(raw)
+    if m:
+        for fmt in ("%m/%d/%Y", "%m/%d/%y"):
+            try:
+                dt = datetime.strptime(m.group(1), fmt)
+                return dt.replace(hour=16, minute=0, tzinfo=timezone.utc)
+            except ValueError:
+                continue
     return None
 
 
@@ -101,9 +127,28 @@ def _extract_pdf_text(pdf_bytes: bytes) -> str:
 
 @register_scraper("fl_clerk_taxdeed")
 class FloridaClerkTaxDeedScraper(BaseScraper):
-    def fetch(self) -> list[dict[str, Any]]:
-        pages: list[dict[str, Any]] = []
+    def fetch(self) -> dict[str, Any]:
+        kma_batches: list[dict[str, Any]] = []
+        html_pages: list[dict[str, Any]] = []
+
         with cffi_requests.Session(impersonate="chrome", timeout=20) as s:
+            for portal in KMA_PORTALS:
+                county = portal["county"]
+                base_url = portal["base_url"].rstrip("/")
+                api_url = f"{base_url}/wp-json/kma/v1/taxdeeds"
+                try:
+                    resp = s.get(api_url)
+                    if resp.status_code == 200:
+                        items = resp.json()
+                        if isinstance(items, list):
+                            kma_batches.append({
+                                "county": county,
+                                "base_url": base_url,
+                                "items": items,
+                            })
+                except Exception:
+                    continue
+
             for portal in CLERK_PORTALS:
                 county = portal["county"]
                 page_url = portal["url"]
@@ -136,33 +181,90 @@ class FloridaClerkTaxDeedScraper(BaseScraper):
                     except Exception:
                         continue
 
-                pages.append({
+                html_pages.append({
                     "county": county,
                     "url": page_url,
                     "html": html,
                     "pdfs": pdfs,
                 })
-        return pages
+
+        return {"kma": kma_batches, "html": html_pages}
+
+    def _parse_kma_items(
+        self, county: str, base_url: str, items: list[dict[str, Any]], today: datetime
+    ) -> list[NormalizedListing]:
+        out: list[NormalizedListing] = []
+        for row in items:
+            if not isinstance(row, dict):
+                continue
+            status = str(row.get("status") or "").strip().lower()
+            if status and status not in ("scheduled", "active", "upcoming"):
+                continue
+
+            sale_dt = _parse_sale_date(str(row.get("sale_date") or ""))
+            if not sale_dt or sale_dt.date() < today.date():
+                continue
+
+            case_no = str(row.get("case") or row.get("file") or row.get("title") or "").strip()
+            cert_no = str(row.get("cert") or "").strip()
+            if cert_no.lower() == "not listed":
+                cert_no = ""
+            parcel_id = re.sub(r"\s+", "", str(row.get("parcel") or "")).strip() or None
+            ident = case_no or cert_no or parcel_id or str(row.get("ID") or "")
+            if not ident:
+                continue
+
+            min_bid = _parse_money(str(row.get("opening_bid") or ""))
+            notes = re.sub(r"\s+", " ", str(row.get("notes") or "")).strip() or None
+            item_url = str(row.get("link") or "").strip() or f"{base_url}/"
+            pa_link = str(row.get("property_appraiser_link") or "").strip() or None
+
+            ext_seed = f"{county.lower()}:{ident}:{sale_dt.strftime('%Y%m%d')}"
+            ext_id = f"fl-clerk-{hashlib.sha1(ext_seed.encode()).hexdigest()[:16]}"
+
+            label_parts = [f"{county} County Tax Deed"]
+            if case_no:
+                label_parts.append(f"Case {case_no}")
+            elif cert_no:
+                label_parts.append(f"Cert {cert_no}")
+            if parcel_id:
+                label_parts.append(f"APN {parcel_id}")
+            if notes:
+                label_parts.append(notes[:55])
+
+            out.append(
+                NormalizedListing(
+                    external_id=ext_id,
+                    title=" - ".join(label_parts),
+                    url=item_url,
+                    state="FL",
+                    county=county,
+                    address=notes[:140] if notes else None,
+                    parcel_id=parcel_id,
+                    min_bid=min_bid,
+                    closing_at=sale_dt,
+                    metadata={
+                        "platform": "fl_clerk_taxdeed",
+                        "subplatform": "kma_rest",
+                        "case_number": case_no or None,
+                        "certificate_number": cert_no or None,
+                        "sale_date": sale_dt.strftime("%m/%d/%Y"),
+                        "property_appraiser_link": pa_link,
+                    },
+                )
+            )
+        return out
 
     def _parse_text_blocks(
         self, county: str, source_url: str, text: str, today: datetime
     ) -> list[NormalizedListing]:
         out: list[NormalizedListing] = []
-        # Normalize whitespace so "Status\nscheduled\nSale Date\n12/15/2026" becomes single-line searchable
         flat = re.sub(r"\s+", " ", text or "")
-        # Split on "Status <word>" (Dixie) if present, else on "Sale Date <date>" (Gulf / PDFs)
-        if re.search(r"\bStatus\s+(?:scheduled|redeemed|sold|cancelled|canceled)\b", flat, re.I):
-            chunks = re.split(
-                r"(?=\bStatus\s+(?:scheduled|redeemed|sold|cancelled|canceled)\b)",
-                flat,
-                flags=re.I,
-            )
-        else:
-            chunks = re.split(
-                r"(?=\bSale Date\s*:?\s*\d{1,2}/\d{1,2}/\d{2,4})",
-                flat,
-                flags=re.I,
-            )
+        chunks = re.split(
+            r"(?=\bSale Date\s*:?\s*\d{1,2}/\d{1,2}/\d{2,4})",
+            flat,
+            flags=re.I,
+        )
 
         for chunk in chunks:
             if len(chunk.strip()) < 25:
@@ -225,12 +327,23 @@ class FloridaClerkTaxDeedScraper(BaseScraper):
             )
         return out
 
-    def parse(self, raw_data: list[dict[str, Any]]) -> list[NormalizedListing]:
+    def parse(self, raw_data: dict[str, Any]) -> list[NormalizedListing]:
         today = datetime.now(timezone.utc)
         listings: list[NormalizedListing] = []
         seen_ids: set[str] = set()
 
-        for page in raw_data:
+        for batch_info in raw_data.get("kma") or []:
+            for item in self._parse_kma_items(
+                batch_info["county"],
+                batch_info["base_url"],
+                batch_info["items"],
+                today,
+            ):
+                if item.external_id not in seen_ids:
+                    seen_ids.add(item.external_id)
+                    listings.append(item)
+
+        for page in raw_data.get("html") or []:
             county = page["county"]
             page_url = page["url"]
             soup = BeautifulSoup(page["html"], "html.parser")
