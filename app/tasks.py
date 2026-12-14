@@ -914,7 +914,7 @@ def enrich_non_wi_batch(batch_size: int = 25) -> dict:
               AND COALESCE(metadata->>'boundary_attempted', '') <> 'true'
             ORDER BY
               (CASE WHEN parcel_id IS NOT NULL AND parcel_id <> '' THEN 0 ELSE 1 END),
-              (CASE WHEN title ~* '(APN|PIN|PID|Parcel|Sec\s*\d|T\d+[NS])' THEN 0 ELSE 1 END),
+              (CASE WHEN title ~* '(APN|PIN|PID|Parcel|Sec\\s*\\d|T\d+[NS])' THEN 0 ELSE 1 END),
               id DESC
             LIMIT %s;
             """,
