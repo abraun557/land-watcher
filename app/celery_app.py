@@ -142,4 +142,14 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=5, hour=8),
         "args": ("wi_richland_taxdeed",),
     },
+    "scrape-fl-realtaxdeed-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=15, hour=8),
+        "args": ("fl_realtaxdeed",),
+    },
+    "scrape-fl-clerk-taxdeed-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=25, hour=8),
+        "args": ("fl_clerk_taxdeed",),
+    },
 }
