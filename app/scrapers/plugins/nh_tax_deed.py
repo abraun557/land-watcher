@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -100,7 +99,7 @@ def _parse_date(text: str) -> datetime | None:
     raw = re.sub(r"(\d)(?:st|nd|rd|th)\b", r"\1", m.group(0).replace(".", ""), flags=re.I)
     for fmt in ("%b %d, %Y", "%B %d, %Y"):
         try:
-            return datetime.strptime(raw, fmt).replace(hour=19, minute=0, tzinfo=timezone.utc)
+            return datetime.strptime(raw, fmt).replace(hour=20, minute=0, tzinfo=timezone.utc)
         except ValueError:
             continue
     return None
@@ -109,25 +108,28 @@ def _parse_date(text: str) -> datetime | None:
 @register_scraper("nh_tax_deed")
 class NewHampshireTaxDeedScraper(BaseScraper):
     UPCOMING_URL = "https://nhtaxdeedauctions.com/upcoming_auctions/"
-    SULLIVAN_MUNI_URL = "https://sullivan-auctioneers.com/municipal-state/"
 
     def fetch(self) -> dict[str, Any]:
         detail_pages: list[dict[str, str]] = []
-        sullivan_html = ""
         now = datetime.now(timezone.utc)
 
         with cffi_requests.Session(impersonate="chrome", timeout=20) as s:
             r = s.get(self.UPCOMING_URL)
             if r.status_code == 200:
                 soup = BeautifulSoup(r.text, "html.parser")
+                # Strip navigation/footer menus so past auctions in nav dropdowns are ignored
+                for tag in soup.select("nav, header, footer, .menu, .sub-menu, #masthead, #colophon"):
+                    tag.decompose()
+
                 seen_urls: set[str] = set()
                 for a in soup.find_all("a", href=True):
                     href = a["href"].strip()
-                    full_url = urljoin(self.UPCOMING_URL, href)
+                    full_url = urljoin(self.UPCOMING_URL, href).split("#")[0]
                     if not full_url.startswith("https://nhtaxdeedauctions.com/"):
                         continue
                     slug = full_url.rstrip("/").split("/")[-1].lower()
                     if not slug or slug in (
+                        "nhtaxdeedauctions.com",
                         "upcoming_auctions",
                         "auction_faqs_for_municipalities",
                         "auction-policies-and-faqs-for-bidders",
@@ -136,7 +138,6 @@ class NewHampshireTaxDeedScraper(BaseScraper):
                         "past-auctions",
                     ):
                         continue
-                    # Skip clearly past-year slugs (2020-2025)
                     m_yr = re.search(r"20(\d{2})", slug)
                     if m_yr and int(f"20{m_yr.group(1)}") < now.year:
                         continue
@@ -148,14 +149,7 @@ class NewHampshireTaxDeedScraper(BaseScraper):
                     if dr.status_code == 200:
                         detail_pages.append({"url": full_url, "html": dr.text})
 
-            try:
-                sr = s.get(self.SULLIVAN_MUNI_URL)
-                if sr.status_code == 200:
-                    sullivan_html = sr.text
-            except Exception:
-                pass
-
-        return {"detail_pages": detail_pages, "sullivan_html": sullivan_html}
+        return {"detail_pages": detail_pages}
 
     def parse(self, raw_data: dict[str, Any]) -> list[NormalizedListing]:
         listings: list[NormalizedListing] = []
@@ -165,16 +159,18 @@ class NewHampshireTaxDeedScraper(BaseScraper):
         for item in raw_data.get("detail_pages") or []:
             url = item["url"]
             soup = BeautifulSoup(item["html"], "html.parser")
-            h1 = soup.find("h1")
-            heading = h1.get_text(" ", strip=True) if h1 else url.rstrip("/").split("/")[-1]
-            full_txt = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
+            for tag in soup.select("nav, header, footer, aside, .menu, .sub-menu, #masthead, #colophon"):
+                tag.decompose()
 
-            # Skip vehicle-only auctions
+            content = soup.select_one("main, article, .entry-content, #content") or soup
+            h1 = content.find("h1") or soup.find("h1")
+            heading = h1.get_text(" ", strip=True) if h1 else url.rstrip("/").split("/")[-1]
+            full_txt = re.sub(r"\s+", " ", content.get_text(" ", strip=True))
+
             if "vehicle auction" in heading.lower():
                 continue
 
             closing_at = _parse_date(full_txt)
-            # Keep active/upcoming or placeholder ("More information to follow") municipal sales
             if closing_at and closing_at < now - timedelta(days=1):
                 continue
 
