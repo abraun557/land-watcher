@@ -27,6 +27,8 @@ TOWN_TO_COUNTY = {
     "auburn": "Androscoggin",
     "augusta": "Kennebec",
     "waterville": "Kennebec",
+    "vassalboro": "Kennebec",
+    "gardiner": "Kennebec",
     "presque isle": "Aroostook",
     "caribou": "Aroostook",
     "houlton": "Aroostook",
