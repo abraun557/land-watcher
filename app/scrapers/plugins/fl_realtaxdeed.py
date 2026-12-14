@@ -21,6 +21,14 @@ FL_COUNTIES: dict[str, tuple[str, str]] = {
     "citrus": ("Citrus", "realtaxdeed.com"),
     "clay": ("Clay", "realtaxdeed.com"),
     "collier": ("Collier", "realtaxdeed.com"),
+    "columbia": ("Columbia", "realtaxdeed.com"),
+    "desoto": ("DeSoto", "realtaxdeed.com"),
+    "gadsden": ("Gadsden", "realtaxdeed.com"),
+    "hamilton": ("Hamilton", "realtaxdeed.com"),
+    "lafayette": ("Lafayette", "realtaxdeed.com"),
+    "okaloosa": ("Okaloosa", "realtaxdeed.com"),
+    "sumter": ("Sumter", "realtaxdeed.com"),
+    "taylor": ("Taylor", "realtaxdeed.com"),
     "duval": ("Duval", "realtaxdeed.com"),
     "escambia": ("Escambia", "realtaxdeed.com"),
     "flagler": ("Flagler", "realtaxdeed.com"),
@@ -35,9 +43,10 @@ FL_COUNTIES: dict[str, tuple[str, str]] = {
     "lake": ("Lake", "realtaxdeed.com"),
     "lee": ("Lee", "realtaxdeed.com"),
     "leon": ("Leon", "realtaxdeed.com"),
-    "levy": ("Levy", "realtaxdeed.com"),
+    "levy": ("Levy", "realforeclose.com"),
     "marion": ("Marion", "realtaxdeed.com"),
     "martin": ("Martin", "realtaxdeed.com"),
+    "monroe": ("Monroe", "realtaxdeed.com"),
     "nassau": ("Nassau", "realtaxdeed.com"),
     "okeechobee": ("Okeechobee", "realtaxdeed.com"),
     "orange": ("Orange", "realtaxdeed.com"),
@@ -50,7 +59,7 @@ FL_COUNTIES: dict[str, tuple[str, str]] = {
     "santarosa": ("Santa Rosa", "realtaxdeed.com"),
     "sarasota": ("Sarasota", "realtaxdeed.com"),
     "seminole": ("Seminole", "realtaxdeed.com"),
-    "stjohns": ("St. Johns", "realtaxdeed.com"),
+    "stjohns": ("St. Johns", "realforeclose.com"),
     "suwannee": ("Suwannee", "realtaxdeed.com"),
     "volusia": ("Volusia", "realtaxdeed.com"),
     "wakulla": ("Wakulla", "realtaxdeed.com"),
@@ -172,7 +181,7 @@ class FlRealTaxDeedScraper(BaseScraper):
                         continue
 
                     seen_aids: set[str] = set()
-                    for page_idx in range(12):
+                    for page_idx in range(50):
                         page_dir = 0 if page_idx == 0 else 1
                         do_r = 1 if page_idx == 0 else 0
                         upd_url = (

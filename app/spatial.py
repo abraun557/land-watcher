@@ -113,6 +113,19 @@ STATE_PARCEL_ENDPOINTS = {
     ],
 }
 
+def _fl_apn_variants(pid: str, county: str | None = None) -> list[str]:
+    pid = (pid or "").strip()
+    if not pid:
+        return []
+    digits = re.sub(r"[^A-Za-z0-9]", "", pid)
+    no_pref = re.sub(r"^[A-Z]-?", "", pid)
+    out = [pid, digits, no_pref, no_pref.replace("-", ""), pid.replace("-", " "), digits + "R"]
+    if len(digits) >= 11:
+        out.extend([f"{digits[:4]}-{digits[4:7]}-{digits[7:]}", f"{digits[:5]}-{digits[5:8]}-{digits[8:]}"])
+    if len(digits) == 18:
+        out.append(f"{digits[:2]}-{digits[2:4]}-{digits[4:6]}-{digits[6:10]}-{digits[10:13]}-{digits[13:]}")
+    return list(dict.fromkeys(x for x in out if x))
+
 BLM_PLSS_SECTION_URL = "https://gis.blm.gov/arcgis/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer/2/query"
 BLM_PLSS_ALIQUOT_URL = "https://gis.blm.gov/arcgis/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer/3/query"
 CENSUS_GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress"
