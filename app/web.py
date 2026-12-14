@@ -178,6 +178,11 @@ def _fmt_winning_bid(raw: str | None) -> str | None:
 
 def _run_spatial_and_alerts() -> None:
     tag_parcels_spatial(limit=500)
+    try:
+        from app.tasks import recompute_deal_scores
+        recompute_deal_scores()
+    except Exception:
+        pass
     dispatch_alerts()
 
 
@@ -864,6 +869,27 @@ def api_listings(
     return JSONResponse({"count": len(items), "listings": items})
 
 
+
+
+@app.get("/api/tiles/{z}/{x}/{y}")
+async def proxy_martin_tile(request: Request, z: int, x: int, y: int):
+    user = get_current_user(request)
+    if not user or not user_is_pro(user):
+        return JSONResponse({"error": "Pro plan required"}, status_code=403)
+    import httpx
+    qs = request.url.query
+    url = f"http://martin:3000/listings_mvt/{z}/{x}/{y}" + (f"?{qs}" if qs else "")
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        r = await client.get(url)
+    if r.status_code == 204 or not r.content:
+        return Response(status_code=204)
+    return Response(
+        content=r.content,
+        status_code=r.status_code,
+        media_type="application/vnd.mapbox-vector-tile",
+        headers={"Cache-Control": "private, max-age=30"},
+    )
+
 @app.get("/api/parcels.geojson")
 def parcels_geojson(
     request: Request,
@@ -1051,7 +1077,95 @@ def update_watchlist(request: Request, listing_id: int, payload: WatchlistUpdate
                 notes_val = cur.fetchone()[0]
                 saved_val = True
         conn.commit()
+    if saved_val:
+        try:
+            from app.tasks import fetch_listing_boundary
+            fetch_listing_boundary.delay(listing_id)
+        except Exception:
+            pass
     return JSONResponse({"ok": True, "is_saved": saved_val, "notes": notes_val or ""})
+
+
+@app.post("/api/listings/{listing_id}/fetch-boundary")
+def api_fetch_listing_boundary(request: Request, listing_id: int):
+    user = get_current_user(request)
+    if not user or not user_is_pro(user):
+        return JSONResponse({"ok": False, "error": "Pro plan required"}, status_code=403)
+    from app.spatial import fetch_non_wi_parcel_boundary
+    result = fetch_non_wi_parcel_boundary(listing_id)
+    try:
+        from app.tasks import recompute_deal_scores
+        recompute_deal_scores()
+    except Exception:
+        pass
+    return JSONResponse(result)
+
+
+@app.post("/api/deals/enrich-batch")
+def api_trigger_enrich_batch(request: Request, batch_size: int = 25):
+    user = get_current_user(request)
+    if not user or not user_is_pro(user):
+        return JSONResponse({"ok": False, "error": "Pro plan required"}, status_code=403)
+    from app.tasks import enrich_non_wi_batch
+    task = enrich_non_wi_batch.delay(batch_size)
+    return JSONResponse({"ok": True, "task_id": task.id, "batch_size": batch_size})
+
+
+@app.get("/api/deals")
+def api_top_deals(
+    state: str | None = None,
+    min_score: int = 0,
+    max_ppa: float | None = None,
+    min_acres: float | None = None,
+    max_bid: float | None = None,
+    limit: int = 50,
+):
+    safe_limit = max(1, min(limit, 250))
+    st_clean = state.strip().upper() if state and state.strip() else None
+    with psycopg.connect(os.getenv("DATABASE_URL")) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                l.id,
+                TRIM(l.state) AS state,
+                l.county,
+                l.parcel_id,
+                l.title,
+                COALESCE(l.metadata->>'catalog_url', l.url) AS url,
+                l.acreage,
+                l.min_bid,
+                l.price_per_acre,
+                l.bid_to_assessed_ratio,
+                l.deal_score,
+                l.closing_at,
+                (l.boundary IS NOT NULL) AS has_boundary,
+                COALESCE((l.metadata->>'borders_public_land')::boolean, FALSE) AS borders_public_land,
+                COALESCE((l.metadata->>'has_road_frontage')::boolean, FALSE) AS has_road_frontage,
+                COALESCE((l.metadata->>'in_floodplain')::boolean, FALSE) AS in_floodplain,
+                l.metadata->>'wetland_pct' AS wetland_pct
+            FROM listings l
+            WHERE l.status = 'active'
+              AND (%s::text IS NULL OR TRIM(l.state) = %s)
+              AND COALESCE(l.deal_score, 0) >= %s
+              AND (%s::numeric IS NULL OR l.price_per_acre <= %s)
+              AND (%s::numeric IS NULL OR l.acreage >= %s)
+              AND (%s::numeric IS NULL OR l.min_bid <= %s)
+            ORDER BY l.deal_score DESC NULLS LAST, l.price_per_acre ASC NULLS LAST, l.id DESC
+            LIMIT %s;
+            """,
+            (st_clean, st_clean, min_score, max_ppa, max_ppa, min_acres, min_acres, max_bid, max_bid, safe_limit),
+        )
+        cols = [d[0] for d in cur.description]
+        items = []
+        for r in cur.fetchall():
+            row_dict = dict(zip(cols, r))
+            for k in ("acreage", "min_bid", "price_per_acre", "bid_to_assessed_ratio", "lat", "lon"):
+                if row_dict[k] is not None:
+                    row_dict[k] = float(row_dict[k])
+            if row_dict["closing_at"] is not None:
+                row_dict["closing_at"] = row_dict["closing_at"].isoformat()
+            items.append(row_dict)
+    return JSONResponse({"ok": True, "count": len(items), "deals": items})
 
 
 @app.get("/api/watchlist.csv")
@@ -1295,6 +1409,7 @@ def trigger_spatial_tag(background_tasks: BackgroundTasks):
 def create_alert(
     request: Request,
     name: str = Form(...),
+    state: str = Form(""),
     county: str = Form(""),
     max_bid: str = Form(""),
     min_acreage: str = Form(""),
@@ -1335,11 +1450,12 @@ def create_alert(
                     user_id, name, state, county, max_bid, min_acreage, trigger_type, channel, target,
                     require_public_land, require_mfl, require_road_frontage, include_redemption, max_wetland_pct, exclude_floodplain, require_any_public_access, raw_land_only, max_bid_to_fmv_pct, min_deal_score, source_slug, exclude_source, hide_dot
                 )
-                VALUES (%s, %s, 'WI', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
                 """,
                 (
                     user["id"],
                     name.strip(),
+                    state.strip().upper() or None,
                     county.strip() or None,
                     max_bid_val,
                     min_acreage_val,

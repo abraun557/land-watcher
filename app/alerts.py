@@ -156,13 +156,14 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
         f"""
         SELECT
             r.id, r.name, r.channel, r.target,
-            l.id, l.county, l.title,
+            l.id, TRIM(COALESCE(l.state, '')), l.county, l.title,
             COALESCE(l.metadata->>'catalog_url', l.url),
-            l.metadata->>'bid_display',
+            COALESCE(l.metadata->>'bid_display', CASE WHEN l.min_bid IS NOT NULL THEN '$' || ROUND(l.min_bid, 0)::text END),
             COALESCE(
                 l.metadata->>'acres_display',
                 CASE WHEN l.acreage IS NOT NULL THEN ROUND(l.acreage, 2)::text || ' ac' END
             ),
+            l.price_per_acre,
             l.closing_at,
             COALESCE((l.metadata->>'borders_public_land')::boolean, FALSE),
             COALESCE(l.metadata->>'public_land_name', ''),
@@ -173,10 +174,14 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
             COALESCE((l.metadata->>'in_floodplain')::boolean, FALSE),
             NULLIF(l.metadata->>'floodplain_pct', '')::numeric,
             COALESCE(l.metadata->'flood_zones', '[]'::jsonb),
-            CASE WHEN (NULLIF(l.metadata->>'spatial_checked_at', '') IS NOT NULL OR COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE) THEN ({DEAL_SCORE_EXPR}) ELSE NULL END AS deal_score
+            COALESCE(
+                l.deal_score,
+                CASE WHEN (NULLIF(l.metadata->>'spatial_checked_at', '') IS NOT NULL OR COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE) THEN ({DEAL_SCORE_EXPR}) END
+            ) AS deal_score
         FROM alert_rules r
         JOIN listings l
-          ON (r.county IS NULL OR LOWER(r.county) = LOWER(l.county))
+          ON (NULLIF(TRIM(COALESCE(r.state, '')), '') IS NULL OR UPPER(TRIM(COALESCE(l.state, ''))) = UPPER(TRIM(r.state)))
+         AND (r.county IS NULL OR LOWER(r.county) = LOWER(l.county))
          AND (
                r.max_bid IS NULL
                OR COALESCE(l.min_bid, NULLIF(l.metadata->>'min_bid', '')::numeric) <= r.max_bid
@@ -233,10 +238,12 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
              )
          AND (
                r.min_deal_score IS NULL
-               OR (
-                   (NULLIF(l.metadata->>'spatial_checked_at', '') IS NOT NULL OR COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE)
-                   AND ({DEAL_SCORE_EXPR}) >= r.min_deal_score
-               )
+               OR COALESCE(
+                   l.deal_score,
+                   CASE WHEN (NULLIF(l.metadata->>'spatial_checked_at', '') IS NOT NULL OR COALESCE((l.metadata->>'spatial_checked')::boolean, FALSE) = TRUE)
+                        THEN ({DEAL_SCORE_EXPR})
+                   END
+               ) >= r.min_deal_score
              )
          AND (
                NULLIF(TRIM(COALESCE(r.source_slug, '')), '') IS NULL
@@ -283,8 +290,8 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
     matches = cur.fetchall()
 
     for (
-        rule_id, rule_name, channel, target, listing_id, county, title, url,
-        bid, acres, closing_at, borders_public, public_name, borders_mfl, has_road, road_name, wetland_pct, in_floodplain, floodplain_pct, flood_zones, deal_score
+        rule_id, rule_name, channel, target, listing_id, state, county, title, url,
+        bid, acres, price_per_acre, closing_at, borders_public, public_name, borders_mfl, has_road, road_name, wetland_pct, in_floodplain, floodplain_pct, flood_zones, deal_score
     ) in matches:
         close_str = closing_at.strftime("Ends %b %d, %I:%M %p") if closing_at else None
         spatial_tags = []
@@ -303,8 +310,10 @@ def _run_alert_pass(cur, alert_type: str, extra_where: str, subject_prefix: str)
             fp_pct = f" {round(float(floodplain_pct))}%" if floodplain_pct is not None else ""
             spatial_tags.append(f"Floodplain{fp_pct}{zones}")
 
+        loc_label = f"{county} County, {state}" if (county and state) else (f"{county} County" if county else state)
+        ppa_str = f"${round(float(price_per_acre)):,}/ac" if price_per_acre is not None else None
         details = " | ".join(
-            part for part in (f"{county} County", acres, bid, close_str, *spatial_tags) if part
+            part for part in (loc_label, acres, bid, ppa_str, close_str, *spatial_tags) if part
         )
         body = f"{title}\n{details}"
         try:

@@ -82,10 +82,14 @@ class WiGovDealsScraper(BaseScraper):
             lat = item.get("latitude")
             lon = item.get("longitude")
 
+            addr_parts = [str(item.get("locationAddress1") or "").strip(), str(item.get("locationAddress2") or "").strip()]
+            street_addr = ", ".join(x for x in addr_parts if x)
             meta = {
                 "seller": item.get("displaySellerName") or item.get("companyName"),
                 "city": item.get("locationCity"),
                 "zip": item.get("locationZip"),
+                "address": street_addr or None,
+                "description": desc[:4000] if desc else None,
                 "category": item.get("categoryDescription"),
                 "lot_number": item.get("lotNumber"),
             }

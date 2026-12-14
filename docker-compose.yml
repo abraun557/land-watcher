@@ -76,5 +76,14 @@ services:
       redis:
         condition: service_healthy
 
+  martin:
+    image: ghcr.io/maplibre/martin:latest
+    restart: unless-stopped
+    command:
+      - postgres://${POSTGRES_USER:-watcher}:${POSTGRES_PASSWORD:-change_me_in_prod}@db:5432/${POSTGRES_DB:-land_watcher}
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:

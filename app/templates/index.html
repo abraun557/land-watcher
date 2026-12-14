@@ -303,8 +303,9 @@
     <div class="space-y-4 pt-6 border-t border-slate-800">
       <h2 class="text-lg font-semibold">Alerts</h2>
       <form id="alert-form" method="post" action="/alerts" class="space-y-2.5">
-        <div class="grid grid-cols-1 md:grid-cols-8 gap-3">
+        <div class="grid grid-cols-1 md:grid-cols-9 gap-3">
           <input type="text" name="name" placeholder="Rule name" required class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
+          <input type="text" name="state" value="{{ selected_state or '' }}" maxlength="2" placeholder="State" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm uppercase" />
           <input type="text" name="county" value="{{ selected_county }}" placeholder="County" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
           <input type="number" name="min_acreage" min="0" step="0.5" placeholder="Min acres" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
           <input type="number" name="max_bid" min="0" step="100" placeholder="Max bid ($)" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm" />
@@ -375,7 +376,7 @@
         <div class="flex items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3 text-sm">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <span class="font-medium">{{ r_name }}</span>
-            <span class="text-xs bg-slate-800 px-2 py-0.5 rounded">{{ r_county or 'All WI' }}</span>
+            <span class="text-xs bg-slate-800 px-2 py-0.5 rounded">{{ (r_county ~ ', ' ~ r_state) if (r_county and r_state) else (r_county or r_state or 'All States') }}</span>
             {% if r_min_acreage is not none %}
             <span class="text-xs bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded">&ge; {{ '{:g}'.format(r_min_acreage) }} ac</span>
             {% endif %}

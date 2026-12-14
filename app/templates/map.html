@@ -5,15 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Land Watcher — Map</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <style>
     html, body { height: 100%; margin: 0; }
-    #map { height: calc(100vh - 64px); width: 100%; background: #020617; }
-    .leaflet-popup-content-wrapper { background: #0f172a; color: #f1f5f9; border: 1px solid #334155; border-radius: 0.75rem; }
-    .leaflet-popup-tip { background: #0f172a; }
-    .leaflet-popup-content { margin: 12px 14px; font-size: 13px; line-height: 1.45; }
+    #map { height: calc(100vh - 64px); width: 100%; background: #0f172a; }
+    .maplibregl-popup-content {
+      background: #0f172a;
+      color: #f1f5f9;
+      border: 1px solid #334155;
+      border-radius: 0.75rem;
+      padding: 12px 14px;
+      font-size: 13px;
+      line-height: 1.45;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+    }
+    .maplibregl-popup-tip { border-top-color: #0f172a !important; border-bottom-color: #0f172a !important; }
+    .maplibregl-popup-close-button { color: #94a3b8; font-size: 18px; padding: 4px 8px; }
+    .maplibregl-popup-close-button:hover { color: #f8fafc; background: transparent; }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 overflow-hidden">
@@ -42,6 +51,7 @@
       <input id="f-max-acres" type="number" name="max_acres" value="{{ max_acres }}" min="0" step="0.5" placeholder="Max ac" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-20" />
       <input id="f-max-bid" type="number" name="max_bid" value="{{ max_bid }}" min="0" step="100" placeholder="Max $" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-24" />
       <input id="f-max-wetland" type="number" name="max_wetland" value="{{ max_wetland }}" min="0" max="100" step="5" placeholder="Max wet %" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-24" />
+      <input id="f-min-score" type="number" name="min_score" value="{{ min_score or '' }}" min="0" max="100" step="5" placeholder="Min score" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm w-24" />
       <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
         <input id="f-public" type="checkbox" {% if public_land %}checked{% endif %} class="accent-teal-400" />
         <span>Public/MFL</span>
@@ -59,363 +69,436 @@
         <span>Saved</span>
       </label>
       <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
-        <input id="f-hide-redemption" type="checkbox" {% if hide_redemption %}checked{% endif %} class="accent-purple-400" />
-        <span>Hide Redemption</span>
-      </label>
-      <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
         <input id="f-show-sold" type="checkbox" {% if show_sold %}checked{% endif %} class="accent-rose-500" />
         <span>Sold</span>
       </label>
       <input id="f-source-slug" type="text" name="source_slug" value="{{ source_slug }}" placeholder="Source slug..." class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs w-28" />
-      <input id="f-exclude-source" type="text" name="exclude_source" value="{{ exclude_source }}" placeholder="Exclude slug..." class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs w-28" />
-      <label class="flex items-center gap-1 text-xs bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer shrink-0">
-        <input id="f-hide-dot" type="checkbox" {% if hide_dot %}checked{% endif %} class="accent-amber-400" />
-        <span>No WisDOT</span>
-      </label>
       <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-sm font-medium shrink-0">Apply</button>
+      <button id="btn-top-deals" type="button" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 text-emerald-300 px-3 py-1.5 rounded-lg text-sm font-medium shrink-0">Top Deals</button>
       <button type="button" id="f-clear" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-2.5 py-1.5 rounded-lg text-sm shrink-0">Clear</button>
     </form>
   </header>
 
-  <div id="map"></div>
+  <div class="relative">
+    <div id="map"></div>
+    <div id="basemap-group" class="absolute top-3 left-3 z-10 inline-flex rounded-lg overflow-hidden border border-slate-700 bg-slate-900/95 shadow">
+      <button type="button" data-mode="topo" class="bm-btn px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white">Topo</button>
+      <button type="button" data-mode="satellite" class="bm-btn px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800">Satellite</button>
+      <button type="button" data-mode="dark" class="bm-btn px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800">Dark</button>
+    </div>
+  </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
   <script>
-    const street = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap"
-    });
-    const satellite = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
-      maxZoom: 19,
-      attribution: "Esri World Imagery"
-    });
-
-    function arcgisTileLayer(serviceUrl, layerSpec, attribution, opacity = 0.6) {
-      const Layer = L.TileLayer.extend({
-        getTileUrl: function (coords) {
-          const tileBounds = this._tileCoordsToBounds(coords);
-          const nw = L.CRS.EPSG3857.project(tileBounds.getNorthWest());
-          const se = L.CRS.EPSG3857.project(tileBounds.getSouthEast());
-          const bbox = `${nw.x},${se.y},${se.x},${nw.y}`;
-          return (
-            `${serviceUrl}/export?dpi=96&transparent=true&format=png32` +
-            `&layers=${layerSpec}&bbox=${bbox}&bboxSR=3857&imageSR=3857&size=256,256&f=image`
-          );
-        }
-      });
-      return new Layer("", { maxZoom: 19, opacity, attribution });
+    function buildFilterParams() {
+      const p = new URLSearchParams();
+      const set = (id, key) => {
+        const v = document.getElementById(id)?.value?.trim();
+        if (v) p.set(key, v);
+      };
+      const chk = (id, key) => {
+        if (document.getElementById(id)?.checked) p.set(key, "1");
+      };
+      set("f-state", "state");
+      set("f-county", "county");
+      set("f-q", "q");
+      set("f-min-acres", "min_acres");
+      set("f-max-acres", "max_acres");
+      set("f-max-bid", "max_bid");
+      set("f-max-wetland", "max_wetland");
+      set("f-min-score", "min_score");
+      set("f-source-slug", "source_slug");
+      chk("f-public", "public_land");
+      chk("f-road", "road_only");
+      chk("f-no-flood", "no_floodplain");
+      chk("f-saved", "saved");
+      chk("f-show-sold", "show_sold");
+      return p;
     }
 
-    const wetlands = arcgisTileLayer(
-      "https://fwspublicservices.wim.usgs.gov/wetlandsmapservice/rest/services/Wetlands/MapServer",
-      "show:0",
-      "USFWS NWI",
-      0.65
-    );
+    function tileUrl() {
+      const qs = buildFilterParams().toString();
+      return `${window.location.origin}/api/tiles/{z}/{x}/{y}${qs ? "?" + qs : ""}`;
+    }
 
-    const floodplain = arcgisTileLayer(
-      "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer",
-      "show:28",
-      "FEMA NFHL",
-      0.65
-    );
-
-    const publicLands = arcgisTileLayer(
-      "https://dnrmaps.wi.gov/arcgis/rest/services/LF_DML/LF_DNR_PUBLIC_LAND_WTM_Ext/MapServer",
-      "show:0,1,2,3,4,5,6",
-      "WI DNR Public Lands",
-      0.55
-    );
-
-    const mflOpen = L.layerGroup();
-    let mflAbort = null;
-
-    async function refreshMflLayer() {
-      if (!map.hasLayer(mflOpen)) return;
-      if (map.getZoom() < 10) {
-        mflOpen.clearLayers();
-        return;
-      }
-      if (mflAbort) mflAbort.abort();
-      mflAbort = new AbortController();
-      const b = map.getBounds();
-      const params = new URLSearchParams({
-        where: "AC_OP_PLS > 0",
-        geometry: `${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`,
-        geometryType: "esriGeometryEnvelope",
-        inSR: "4326",
-        spatialRel: "esriSpatialRelIntersects",
-        outFields: "TAX_TYPE,AC_OP_PLS,ORDER_EXP",
-        outSR: "4326",
-        resultRecordCount: "500",
-        f: "geojson"
-      });
-      try {
-        const res = await fetch(
-          `https://services5.arcgis.com/Ul9AyFFeFTjf08DW/arcgis/rest/services/X13661_FR_GIS_TAXLAW_PT_SV/FeatureServer/0/query?${params}`,
-          { signal: mflAbort.signal }
-        );
-        if (!res.ok) return;
-        const data = await res.json();
-        mflOpen.clearLayers();
-        L.geoJSON(data, {
-          pointToLayer: (feat, latlng) => L.circleMarker(latlng, {
-            radius: 6,
-            color: "#14b8a6",
-            weight: 1.5,
-            fillColor: "#2dd4bf",
-            fillOpacity: 0.7
-          }),
-          onEachFeature: (feat, layer) => {
-            const p = feat.properties || {};
-            const ac = p.AC_OP_PLS ? `${Number(p.AC_OP_PLS).toFixed(1)} ac open` : "Open";
-            const exp = p.ORDER_EXP ? ` &middot; Exp ${esc(p.ORDER_EXP)}` : "";
-            layer.bindPopup(`<div class="text-xs"><strong class="text-teal-300">${esc(p.TAX_TYPE || "MFL")} Open</strong><br/>${ac}${exp}</div>`);
+    const map = new maplibregl.Map({
+      container: "map",
+      center: [-89.6, 44.5],
+      zoom: 6,
+      style: {
+        version: 8,
+        sources: {
+          topo: {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256,
+            attribution: "Tiles &copy; Esri"
+          },
+          satellite: {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256,
+            attribution: "Tiles &copy; Esri"
+          },
+          sat_roads: {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256
+          },
+          sat_labels: {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256
+          },
+          dark: {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256,
+            attribution: "Tiles &copy; Esri"
+          },
+          dark_labels: {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256
+          },
+          listings: {
+            type: "vector",
+            tiles: [tileUrl()],
+            minzoom: 0,
+            maxzoom: 16
           }
-        }).addTo(mflOpen);
-      } catch (e) {
-        if (e.name !== "AbortError") console.warn("MFL layer fetch failed", e);
-      }
-    }
-
-    const styleNormal = { color: "#10b981", weight: 2, fillColor: "#10b981", fillOpacity: 0.22 };
-    const styleSold = { color: "#f43f5e", weight: 1.5, fillColor: "#f43f5e", fillOpacity: 0.14 };
-    const styleRedemption = { color: "#a855f7", weight: 2, fillColor: "#a855f7", fillOpacity: 0.2 };
-    const styleSaved = { color: "#f59e0b", weight: 2.5, fillColor: "#f59e0b", fillOpacity: 0.32 };
-    const styleHover = { color: "#34d399", weight: 3, fillColor: "#34d399", fillOpacity: 0.45 };
-
-    function polyStyle(p) {
-      if (p.is_saved) return styleSaved;
-      if (p.is_sold) return styleSold;
-      if (p.is_redemption) return styleRedemption;
-      return styleNormal;
-    }
-
-    const parcelIndex = new Map();
-    const clusters = L.markerClusterGroup({ chunkedLoading: true, maxClusterRadius: 45 });
-    const boundaries = L.geoJSON(null, {
-      style: (feat) => polyStyle(feat.properties),
-      onEachFeature: (feat, layer) => {
-        const id = feat.properties.id;
-        const entry = parcelIndex.get(id) || {};
-        entry.poly = layer;
-        entry.props = feat.properties;
-        parcelIndex.set(id, entry);
-
-        layer.bindPopup(() => buildPopup(parcelIndex.get(id).props));
-        layer.on("mouseover", () => layer.setStyle(styleHover));
-        layer.on("mouseout", () => layer.setStyle(polyStyle(parcelIndex.get(id).props)));
+        },
+        layers: [
+          { id: "basemap-topo", type: "raster", source: "topo" },
+          { id: "basemap-sat", type: "raster", source: "satellite", layout: { visibility: "none" } },
+          { id: "basemap-sat-roads", type: "raster", source: "sat_roads", layout: { visibility: "none" } },
+          { id: "basemap-sat-labels", type: "raster", source: "sat_labels", layout: { visibility: "none" } },
+          { id: "basemap-dark", type: "raster", source: "dark", layout: { visibility: "none" } },
+          { id: "basemap-dark-labels", type: "raster", source: "dark_labels", layout: { visibility: "none" } },
+          {
+            id: "listings-boundaries-fill",
+            type: "fill",
+            source: "listings",
+            "source-layer": "listings_boundaries",
+            paint: {
+              "fill-color": [
+                "case",
+                ["==", ["get", "is_saved"], true], "#f59e0b",
+                ["==", ["get", "is_sold"], true], "#f43f5e",
+                "#10b981"
+              ],
+              "fill-opacity": 0.3
+            }
+          },
+          {
+            id: "listings-boundaries-line",
+            type: "line",
+            source: "listings",
+            "source-layer": "listings_boundaries",
+            paint: {
+              "line-color": [
+                "case",
+                ["==", ["get", "is_saved"], true], "#d97706",
+                ["==", ["get", "is_sold"], true], "#e11d48",
+                "#059669"
+              ],
+              "line-width": 2.25
+            }
+          },
+          {
+            id: "listings-points",
+            type: "circle",
+            source: "listings",
+            "source-layer": "listings_points",
+            paint: {
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 4, 10, 6.5, 14, 8.5],
+              "circle-color": [
+                "case",
+                ["==", ["get", "is_saved"], true], "#f59e0b",
+                ["==", ["get", "is_sold"], true], "#f43f5e",
+                ["==", ["get", "borders_public_land"], true], "#0d9488",
+                [">=", ["coalesce", ["get", "deal_score"], 0], 80], "#34d399",
+                "#10b981"
+              ],
+              "circle-stroke-color": "#0f172a",
+              "circle-stroke-width": 1.5
+            }
+          }
+        ]
       }
     });
 
-    const _qp = new URLSearchParams(window.location.search);
-    const _qLat = parseFloat(_qp.get("lat"));
-    const _qLon = parseFloat(_qp.get("lon"));
-    const _qZoom = parseInt(_qp.get("zoom"), 10);
-    const _initCenter = (!Number.isNaN(_qLat) && !Number.isNaN(_qLon)) ? [_qLat, _qLon] : [44.78, -89.82];
-    const _initZoom = !Number.isNaN(_qZoom) ? _qZoom : 7;
-    const map = L.map("map", { center: _initCenter, zoom: _initZoom, layers: [satellite, boundaries, clusters] });
-    map.on("overlayadd", (e) => { if (e.layer === mflOpen) refreshMflLayer(); });
-    map.on("moveend", () => { if (map.hasLayer(mflOpen)) refreshMflLayer(); });
-    L.control.layers(
-      { "Satellite": satellite, "Street": street },
-      {
-        "Parcel Lines": boundaries,
-        "Pins": clusters,
-        "Public Lands (State & County)": publicLands,
-        "MFL Open Hunting Land": mflOpen,
-        "Wetlands (NWI)": wetlands,
-        "FEMA Floodplain": floodplain
-      }
-    ).addTo(map);
+    map.addControl(new maplibregl.NavigationControl(), "top-right");
+
+    const modeLayers = {
+      topo: ["basemap-topo"],
+      satellite: ["basemap-sat", "basemap-sat-roads", "basemap-sat-labels"],
+      dark: ["basemap-dark", "basemap-dark-labels"]
+    };
+    const allBaseLayers = Object.values(modeLayers).flat();
+
+    document.querySelectorAll(".bm-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.mode;
+        const active = new Set(modeLayers[mode] || []);
+        allBaseLayers.forEach(id => {
+          map.setLayoutProperty(id, "visibility", active.has(id) ? "visible" : "none");
+        });
+        document.querySelectorAll(".bm-btn").forEach(b => {
+          const isSel = b.dataset.mode === mode;
+          b.className = isSel
+            ? "bm-btn px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white"
+            : "bm-btn px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800";
+        });
+      });
+    });
+
+    function updateCount() {
+      const feats = map.queryRenderedFeatures({ layers: ["listings-points"] });
+      const ids = new Set(feats.map(f => f.properties.id));
+      document.getElementById("parcel-count").textContent = `${ids.size.toLocaleString()} in view`;
+    }
+    map.on("idle", updateCount);
 
     function esc(s) {
-      return String(s ?? "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
 
-    function buildPopup(p) {
-      const meta = [
-        p.county ? `${esc(p.county)} County` : null,
-        p.acres ? esc(p.acres) : null,
-        p.bid ? esc(p.bid) : null,
-        p.assessed ? `Assessed $${Number(p.assessed).toLocaleString()}` : null
-      ].filter(Boolean).join(" &middot; ");
+    function openPopup(e) {
+      const f = e.features?.[0];
+      if (!f) return;
+      const p = f.properties;
+      const target = (f.geometry && f.geometry.type === "Point")
+        ? f.geometry.coordinates.slice()
+        : [e.lngLat.lng, e.lngLat.lat];
+
+      map.flyTo({
+        center: target,
+        zoom: Math.max(map.getZoom(), 15),
+        speed: 1.4,
+        essential: true
+      });
 
       const badges = [];
-      if (p.is_sold) {
-        badges.push(`<span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800">Sold${p.winning_bid ? " " + esc(p.winning_bid) : ""}</span>`);
-      }
-      if (p.is_redemption) {
-        badges.push(`<span class="inline-block text-[11px] font-semibold uppercase px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800">Redemption${p.redemption_deadline ? " (" + esc(p.redemption_deadline) + ")" : ""}</span>`);
-      }
-      if (p.borders_public_land) {
-        badges.push(`<span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">Public Land${p.public_land_name ? ": " + esc(p.public_land_name) : ""}</span>`);
-      }
-      if (p.borders_mfl) {
-        badges.push(`<span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-teal-950 text-teal-300 border border-teal-800">MFL Open</span>`);
-      }
-      if (p.has_road_frontage) {
-        badges.push(`<span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">Road${p.road_name ? ": " + esc(p.road_name) : ""}</span>`);
-      } else if (p.spatial_checked) {
-        badges.push(`<span class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800">No Road</span>`);
-      }
-      if (p.wetland_pct !== null && p.wetland_pct !== undefined) {
-        const wCls = p.wetland_pct === 0
-          ? "bg-emerald-950 text-emerald-300 border-emerald-800"
-          : (p.wetland_pct < 50 ? "bg-amber-950 text-amber-300 border-amber-800" : "bg-rose-950 text-rose-300 border-rose-800");
-        const wTip = (p.wetland_types && p.wetland_types.length) ? ` title="${esc(p.wetland_types.join(", "))}"` : "";
-        badges.push(`<span${wTip} class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded border ${wCls}">${Math.round(p.wetland_pct)}% Wetland</span>`);
-      }
-      if (p.in_floodplain) {
-        const fTip = (p.flood_zones && p.flood_zones.length) ? ` title="FEMA Zone: ${esc(p.flood_zones.join(", "))}"` : "";
-        const fPct = (p.floodplain_pct !== null && p.floodplain_pct !== undefined) ? ` ${Math.round(p.floodplain_pct)}%` : "";
-        badges.push(`<span${fTip} class="inline-block text-[11px] font-medium px-1.5 py-0.5 rounded bg-orange-950 text-orange-300 border border-orange-800">Floodplain${fPct}</span>`);
-      }
+      if (p.borders_public_land) badges.push('<span class="px-1.5 py-0.5 rounded bg-teal-950 text-teal-300 border border-teal-800 text-[11px]">Public Land</span>');
+      if (p.has_road_frontage) badges.push('<span class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 text-[11px]">Road</span>');
+      if (p.is_saved) badges.push('<span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800 text-[11px]">Saved</span>');
+      if (p.is_sold) badges.push('<span class="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 text-[11px]">Sold</span>');
 
-      const btnClass = p.is_saved
-        ? "bg-amber-500 text-slate-950 font-semibold"
-        : "bg-slate-800 text-slate-200 hover:bg-slate-700";
-
-      return `
-        <div class="space-y-2 w-64">
-          <a href="/listing/${p.id}" class="font-semibold text-slate-100 hover:text-teal-300 hover:underline block">${esc(p.title)}</a>
-          ${badges.length ? `<div class="flex flex-wrap gap-1">${badges.join("")}</div>` : ""}
-          <div class="text-xs text-emerald-300">${meta}</div>
-          <div class="flex items-center justify-between gap-2 pt-1 text-xs">
-            <div class="flex items-center gap-3">
-              <a href="${esc(p.url)}" target="_blank" class="text-sky-400 hover:underline font-medium">Listing / PDF</a>
-              <a href="https://www.google.com/maps?q=${p.lat},${p.lon}" target="_blank" class="text-emerald-400 hover:underline font-medium">Google Maps</a>
-            </div>
-            <button type="button" onclick="toggleSave(${p.id})" class="${btnClass} px-2.5 py-1 rounded-md text-xs">
-              ${p.is_saved ? "★ Saved" : "☆ Save"}
-            </button>
+      const hasBoundary = p.has_boundary === true || p.has_boundary === "true";
+      const isSaved = p.is_saved === true || p.is_saved === "true";
+      const html = `
+        <div class="min-w-[240px] max-w-[300px] space-y-1.5">
+          <div class="font-semibold text-slate-100 leading-snug">${esc(p.title)}</div>
+          <div class="text-xs text-slate-400">${esc(p.county)}, ${esc(p.state)}</div>
+          <div class="flex flex-wrap items-center gap-2 text-xs pt-1">
+            ${p.deal_score != null ? `<span class="px-1.5 py-0.5 rounded font-semibold ${Number(p.deal_score) >= 75 ? "bg-emerald-950 text-emerald-300 border border-emerald-700" : Number(p.deal_score) >= 55 ? "bg-amber-950 text-amber-300 border border-amber-700" : "bg-slate-800 text-slate-300 border border-slate-700"}">Score ${esc(p.deal_score)}</span>` : ""}
+            ${p.bid_display ? `<span class="font-semibold text-emerald-400">${esc(p.bid_display)}</span>` : ""}
+            ${p.acres_display ? `<span class="text-slate-300">${esc(p.acres_display)}</span>` : ""}
+            ${p.price_per_acre != null ? `<span class="text-slate-400">($${Math.round(Number(p.price_per_acre)).toLocaleString()}/ac)</span>` : ""}
           </div>
-          <div class="pt-1 space-y-1.5">
-            <textarea id="note-${p.id}" rows="2" placeholder="Notes..." class="w-full bg-slate-950 border border-slate-700 rounded-md px-2 py-1 text-xs text-slate-100">${esc(p.notes)}</textarea>
-            <button type="button" onclick="saveNote(${p.id})" class="w-full bg-slate-800 hover:bg-slate-700 text-slate-200 py-1 rounded-md text-xs font-medium">Save Note</button>
+          <div id="popup-badges-${p.id}" class="flex flex-wrap gap-1 pt-1">${badges.join("")}</div>
+          <div id="popup-status-${p.id}" class="text-[11px] text-slate-400"></div>
+          <div class="pt-2 flex flex-wrap items-center gap-1.5">
+            <a href="${esc(p.url)}" target="_blank" rel="noopener" class="text-xs bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 rounded-md font-medium">Listing</a>
+            <button type="button" id="popup-save-${p.id}" class="text-xs ${isSaved ? "bg-amber-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"} px-2.5 py-1 rounded-md font-medium">${isSaved ? "Saved ★" : "Save"}</button>
+            <button type="button" id="popup-bnd-${p.id}" class="text-xs bg-sky-700 hover:bg-sky-600 text-white px-2.5 py-1 rounded-md font-medium">${hasBoundary ? "Refresh Spatial" : "Fetch Boundary"}</button>
           </div>
-        </div>
-      `;
-    }
+        </div>`;
+      const popup = new maplibregl.Popup({ maxWidth: "320px" }).setLngLat(target).setHTML(html).addTo(map);
 
-    async function toggleSave(id) {
-      const entry = parcelIndex.get(id);
-      if (!entry) return;
-      const nextSaved = !entry.props.is_saved;
-      const res = await fetch(`/api/listings/${id}/watchlist`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ is_saved: nextSaved })
-      });
-      if (!res.ok) return;
-      entry.props.is_saved = nextSaved;
-      if (entry.poly) entry.poly.setStyle(polyStyle(entry.props));
-      map.closePopup();
-    }
+      let savedState = isSaved;
+      const saveBtn = document.getElementById(`popup-save-${p.id}`);
+      const bndBtn = document.getElementById(`popup-bnd-${p.id}`);
+      const statusEl = document.getElementById(`popup-status-${p.id}`);
+      const badgesEl = document.getElementById(`popup-badges-${p.id}`);
 
-    async function saveNote(id) {
-      const entry = parcelIndex.get(id);
-      const el = document.getElementById(`note-${id}`);
-      if (!entry || !el) return;
-      const notes = el.value;
-      const res = await fetch(`/api/listings/${id}/watchlist`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes, is_saved: true })
-      });
-      if (!res.ok) return;
-      entry.props.notes = notes;
-      entry.props.is_saved = true;
-      if (entry.poly) entry.poly.setStyle(styleSaved);
-      map.closePopup();
-    }
-
-    async function loadParcels() {
-      const params = new URLSearchParams();
-      const state = document.getElementById("f-state").value.trim();
-      const county = document.getElementById("f-county").value.trim();
-      const q = document.getElementById("f-q").value.trim();
-      const minAcres = document.getElementById("f-min-acres").value.trim();
-      const maxAcres = document.getElementById("f-max-acres").value.trim();
-      const maxBid = document.getElementById("f-max-bid").value.trim();
-      const maxWetland = document.getElementById("f-max-wetland").value.trim();
-      const publicLand = document.getElementById("f-public").checked;
-      const roadOnly = document.getElementById("f-road").checked;
-      const noFlood = document.getElementById("f-no-flood").checked;
-      const saved = document.getElementById("f-saved").checked;
-      const hideRedemption = document.getElementById("f-hide-redemption").checked;
-      const showSold = document.getElementById("f-show-sold").checked;
-      const sourceSlug = document.getElementById("f-source-slug").value.trim();
-      const excludeSource = document.getElementById("f-exclude-source").value.trim();
-      const hideDot = document.getElementById("f-hide-dot").checked;
-
-      if (state) params.set("state", state);
-      if (county) params.set("county", county);
-      if (q) params.set("q", q);
-      if (minAcres) params.set("min_acres", minAcres);
-      if (maxAcres) params.set("max_acres", maxAcres);
-      if (maxBid) params.set("max_bid", maxBid);
-      if (maxWetland) params.set("max_wetland", maxWetland);
-      if (publicLand) params.set("public_land", "1");
-      if (roadOnly) params.set("road_only", "1");
-      if (noFlood) params.set("no_floodplain", "1");
-      if (saved) params.set("saved", "1");
-      if (hideRedemption) params.set("hide_redemption", "1");
-      if (showSold) params.set("show_sold", "1");
-      if (sourceSlug) params.set("source_slug", sourceSlug);
-      if (excludeSource) params.set("exclude_source", excludeSource);
-      if (hideDot) params.set("hide_dot", "1");
-
-      const countEl = document.getElementById("parcel-count");
-      countEl.textContent = "Loading...";
-
-      const res = await fetch(`/api/parcels.geojson?${params.toString()}`);
-      const geojson = await res.json();
-
-      parcelIndex.clear();
-      clusters.clearLayers();
-      boundaries.clearLayers();
-      const bounds = [];
-
-      for (const feat of geojson.features) {
-        const p = feat.properties;
-        parcelIndex.set(p.id, { props: p, poly: null });
-        bounds.push([p.lat, p.lon]);
-        clusters.addLayer(L.marker([p.lat, p.lon]).bindPopup(() => buildPopup(parcelIndex.get(p.id).props)));
-        if (feat.geometry && feat.geometry.type !== "Point") {
-          boundaries.addData(feat);
-        }
+      if (saveBtn) {
+        saveBtn.addEventListener("click", async () => {
+          saveBtn.disabled = true;
+          try {
+            const res = await fetch(`/api/listings/${p.id}/watchlist`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ is_saved: !savedState })
+            });
+            const data = await res.json();
+            if (data.ok) {
+              savedState = data.is_saved;
+              saveBtn.textContent = savedState ? "Saved ★" : "Save";
+              saveBtn.className = savedState
+                ? "text-xs bg-amber-600 text-white px-2.5 py-1 rounded-md font-medium"
+                : "text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded-md font-medium";
+              const src = map.getSource("listings");
+              if (src) src.setTiles([tileUrl()]);
+            }
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
       }
 
-      countEl.textContent = `${geojson.features.length} mapped`;
-      if (bounds.length > 0) {
-        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
+      if (bndBtn) {
+        bndBtn.addEventListener("click", async () => {
+          bndBtn.disabled = true;
+          bndBtn.textContent = "Fetching...";
+          if (statusEl) statusEl.textContent = "Querying GIS parcel & hazard layers...";
+          try {
+            const res = await fetch(`/api/listings/${p.id}/fetch-boundary`, { method: "POST" });
+            const data = await res.json();
+            if (statusEl) statusEl.textContent = data.message || "";
+            if (data.found) {
+              bndBtn.textContent = "Refresh Spatial";
+              const newBadges = [];
+              if (data.borders_public_land) newBadges.push('<span class="px-1.5 py-0.5 rounded bg-teal-950 text-teal-300 border border-teal-800 text-[11px]">Public Land</span>');
+              if (data.has_road_frontage) newBadges.push('<span class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 text-[11px]">Road</span>');
+              if (data.in_floodplain) newBadges.push('<span class="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 text-[11px]">Floodplain</span>');
+              if (data.wetland_pct != null && data.wetland_pct > 0) newBadges.push(`<span class="px-1.5 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800 text-[11px]">Wetland ${data.wetland_pct}%</span>`);
+              if (badgesEl && newBadges.length) badgesEl.innerHTML = newBadges.join("");
+              const src = map.getSource("listings");
+              if (src) src.setTiles([tileUrl()]);
+              if (data.lon && data.lat) {
+                popup.setLngLat([data.lon, data.lat]);
+                map.flyTo({ center: [data.lon, data.lat], zoom: 16, speed: 1.4 });
+              }
+            } else {
+              bndBtn.textContent = "Retry Boundary";
+            }
+          } catch (err) {
+            if (statusEl) statusEl.textContent = "Boundary request failed.";
+            bndBtn.textContent = "Retry Boundary";
+          } finally {
+            bndBtn.disabled = false;
+          }
+        });
       }
+    }
+
+    for (const layer of ["listings-points", "listings-boundaries-fill"]) {
+      map.on("click", layer, openPopup);
+      map.on("mouseenter", layer, () => { map.getCanvas().style.cursor = "pointer"; });
+      map.on("mouseleave", layer, () => { map.getCanvas().style.cursor = ""; });
+    }
+
+    function applyFilters() {
+      const qs = buildFilterParams().toString();
+      window.history.replaceState({}, "", `/map${qs ? "?" + qs : ""}`);
+      const src = map.getSource("listings");
+      if (src) src.setTiles([tileUrl()]);
     }
 
     document.getElementById("map-filter-form").addEventListener("submit", (e) => {
       e.preventDefault();
-      loadParcels();
+      applyFilters();
     });
 
     document.getElementById("f-clear").addEventListener("click", () => {
-      document.getElementById("f-county").value = "";
-      document.getElementById("f-q").value = "";
-      document.getElementById("f-min-acres").value = "";
-      document.getElementById("f-max-bid").value = "";
-      document.getElementById("f-public").checked = false;
-      document.getElementById("f-road").checked = false;
-      document.getElementById("f-saved").checked = false;
-      document.getElementById("f-hide-redemption").checked = false;
-      document.getElementById("f-show-sold").checked = false;
-      document.getElementById("f-source-slug").value = "";
-      document.getElementById("f-exclude-source").value = "";
-      document.getElementById("f-hide-dot").checked = false;
-      loadParcels();
+      document.getElementById("map-filter-form").reset();
+      ["f-state", "f-county", "f-q", "f-min-acres", "f-max-acres", "f-max-bid", "f-max-wetland", "f-source-slug"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+      });
+      ["f-public", "f-road", "f-no-flood", "f-saved", "f-show-sold"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.checked = false;
+      });
+      applyFilters();
+    });
+  
+    const dealsDrawer = document.getElementById("deals-drawer");
+    const dealsList = document.getElementById("deals-list");
+    const btnTopDeals = document.getElementById("btn-top-deals");
+    const btnCloseDeals = document.getElementById("btn-close-deals");
+
+    async function loadTopDeals() {
+      if (!dealsList) return;
+      dealsList.innerHTML = '<div class="p-4 text-xs text-slate-400">Loading...</div>';
+      const qs = new URLSearchParams();
+      const st = document.getElementById("f-state")?.value?.trim();
+      const minScore = document.getElementById("f-min-score")?.value?.trim();
+      const minAc = document.getElementById("f-min-acres")?.value?.trim();
+      const maxBid = document.getElementById("f-max-bid")?.value?.trim();
+      if (st) qs.set("state", st);
+      if (minScore) qs.set("min_score", minScore);
+      if (minAc) qs.set("min_acres", minAc);
+      if (maxBid) qs.set("max_bid", maxBid);
+      qs.set("limit", "50");
+
+      try {
+        const res = await fetch(`/api/deals?${qs.toString()}`);
+        const data = await res.json();
+        const deals = data.deals || [];
+        if (!deals.length) {
+          dealsList.innerHTML = '<div class="p-4 text-xs text-slate-400">No matching deals.</div>';
+          return;
+        }
+        dealsList.innerHTML = deals.map((d) => {
+          const score = d.deal_score ?? "-";
+          const scoreCls = Number(score) >= 75
+            ? "bg-emerald-950 text-emerald-300 border-emerald-700"
+            : Number(score) >= 55
+              ? "bg-amber-950 text-amber-300 border-amber-700"
+              : "bg-slate-800 text-slate-300 border-slate-700";
+          const tags = [];
+          if (d.borders_public_land) tags.push('<span class="px-1.5 py-0.5 rounded bg-teal-950 text-teal-300 border border-teal-800 text-[10px]">Public</span>');
+          if (d.has_road_frontage) tags.push('<span class="px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 text-[10px]">Road</span>');
+          if (d.in_floodplain) tags.push('<span class="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 text-[10px]">Flood</span>');
+          return `
+            <div class="p-3 hover:bg-slate-900/90 cursor-pointer transition-colors space-y-1" data-lat="${d.lat ?? ""}" data-lon="${d.lon ?? ""}">
+              <div class="flex items-start justify-between gap-2">
+                <div class="text-xs font-medium text-slate-100 line-clamp-2">${esc(d.title)}</div>
+                <span class="px-1.5 py-0.5 rounded border text-[11px] font-semibold shrink-0 ${scoreCls}">${esc(score)}</span>
+              </div>
+              <div class="text-[11px] text-slate-400">${esc(d.county)}, ${esc(d.state)}</div>
+              <div class="flex flex-wrap items-center gap-2 text-xs pt-0.5">
+                ${d.min_bid != null ? `<span class="font-semibold text-emerald-400">$${Math.round(Number(d.min_bid)).toLocaleString()}</span>` : ""}
+                ${d.acreage != null ? `<span class="text-slate-300">${Number(d.acreage).toFixed(2)} ac</span>` : ""}
+                ${d.price_per_acre != null ? `<span class="text-slate-400">($${Math.round(Number(d.price_per_acre)).toLocaleString()}/ac)</span>` : ""}
+                ${tags.join("")}
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        dealsList.querySelectorAll("[data-lat]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const lat = parseFloat(el.dataset.lat);
+            const lon = parseFloat(el.dataset.lon);
+            if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+              map.flyTo({ center: [lon, lat], zoom: 15, speed: 1.4, essential: true });
+              if (window.innerWidth < 768) dealsDrawer.classList.add("hidden");
+            }
+          });
+        });
+      } catch (err) {
+        dealsList.innerHTML = '<div class="p-4 text-xs text-rose-400">Failed to load deals.</div>';
+      }
+    }
+
+    if (btnTopDeals && dealsDrawer) {
+      btnTopDeals.addEventListener("click", () => {
+        const opening = dealsDrawer.classList.contains("hidden");
+        dealsDrawer.classList.toggle("hidden");
+        if (opening) loadTopDeals();
+      });
+    }
+    if (btnCloseDeals && dealsDrawer) {
+      btnCloseDeals.addEventListener("click", () => dealsDrawer.classList.add("hidden"));
+    }
+    document.getElementById("filter-form")?.addEventListener("submit", () => {
+      if (dealsDrawer && !dealsDrawer.classList.contains("hidden")) {
+        setTimeout(loadTopDeals, 50);
+      }
     });
 
-    loadParcels();
-  </script>
+</script>
+
+  <aside id="deals-drawer" class="fixed top-14 right-0 bottom-0 w-96 max-w-full bg-slate-950/95 backdrop-blur border-l border-slate-800 z-30 flex flex-col hidden">
+    <div class="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-800">
+      <span class="text-sm font-semibold text-slate-100">Top Deals</span>
+      <button id="btn-close-deals" type="button" class="text-slate-400 hover:text-slate-200 text-sm px-2 py-0.5 rounded bg-slate-900 border border-slate-700">Close</button>
+    </div>
+    <div id="deals-list" class="flex-1 overflow-y-auto divide-y divide-slate-800/80"></div>
+  </aside>
+
 </body>
 </html>
