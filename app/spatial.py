@@ -111,6 +111,24 @@ STATE_PARCEL_ENDPOINTS = {
     "TX": [
         {'name': 'Texas Land Parcels', 'url': 'https://services2.arcgis.com/iDGPUUUgFO4fjN9P/arcgis/rest/services/Texas_Land_Parcels/FeatureServer/0/query', 'pin_fields': ['Prop_ID', 'GEO_ID'], 'county_field': 'COUNTY', 'acres_field': ''}
     ],
+    "ME": [
+        {
+            "name": "Maine Statewide Parcels (Organized Towns)",
+            "url": "https://services1.arcgis.com/RbMX0mRVOFNTdLzd/arcgis/rest/services/Maine_Parcels_Organized_Towns/FeatureServer/10/query",
+            "pin_fields": ["STATE_ID", "MAP_BK_LOT"],
+            "county_field": "COUNTY",
+            "acres_field": "",
+        }
+    ],
+    "NH": [
+        {
+            "name": "NH GRANIT Statewide Parcel Mosaic",
+            "url": "https://nhgeodata.unh.edu/hosting/rest/services/Hosted/CAD_ParcelMosaic/FeatureServer/1/query",
+            "pin_fields": ["nh_gis_id", "pid", "sluc", "streetaddress"],
+            "county_field": "county",
+            "acres_field": "gis_acres",
+        }
+    ],
 }
 
 def _fl_apn_variants(pid: str, county: str | None = None) -> list[str]:

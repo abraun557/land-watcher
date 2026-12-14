@@ -162,4 +162,9 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=45, hour=8),
         "args": ("ny_county_taxforeclosure",),
     },
+    "scrape-nh-tax-deed-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=55, hour=8),
+        "args": ("nh_tax_deed",),
+    },
 }
