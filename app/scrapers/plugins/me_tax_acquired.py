@@ -108,50 +108,77 @@ class MaineTaxAcquiredScraper(BaseScraper):
         return pages
 
     def _parse_mcallister_muni(self, html: str) -> list[NormalizedListing]:
-        """Parse Maine municipal tax-acquired listings from McAllister Real Estate."""
+        """Parse Maine municipal tax-acquired listings from McAllister Real Estate (/listing/X...)."""
         out: list[NormalizedListing] = []
         base_url = "https://mcallisterrealestate.com/by-property-type/municipal-tax-acquired/"
         soup = BeautifulSoup(html, "html.parser")
+        detail_urls: list[str] = []
         seen_urls: set[str] = set()
 
         for a in soup.find_all("a", href=True):
             href = a["href"].strip()
-            if "/listings/" not in href.lower() and "/property/" not in href.lower() and "mls" not in href.lower():
+            if not re.search(r"/listing/[A-Z0-9]+/?$", href, re.I):
                 continue
             item_url = urljoin(base_url, href)
-            if item_url in seen_urls:
-                continue
-            card = a.find_parent(["article", "div", "li"]) or a
-            txt = re.sub(r"\s+", " ", card.get_text(" ", strip=True))
-            if len(txt) < 12 or "by-property-type" in item_url.lower():
-                continue
-            seen_urls.add(item_url)
+            if item_url not in seen_urls:
+                seen_urls.add(item_url)
+                detail_urls.append(item_url)
 
-            price = _parse_money(txt)
-            acres = _parse_acres(txt)
-            county = _detect_county(txt)
-            m_mls = _MLS_RE.search(txt)
-            m_pin = _MAP_LOT_RE.search(txt)
-            ext_id = f"me-mcallister-{hashlib.sha1(item_url.encode()).hexdigest()[:14]}"
+        if not detail_urls:
+            return out
 
-            out.append(
-                NormalizedListing(
-                    external_id=ext_id,
-                    title=f"Maine Municipal Tax-Acquired - {txt[:70]}",
-                    url=item_url,
-                    state="ME",
-                    county=county,
-                    parcel_id=m_pin.group(1) if m_pin else None,
-                    acreage=acres,
-                    min_bid=price,
-                    closing_at=datetime.now(timezone.utc) + timedelta(days=30),
-                    metadata={
+        with cffi_requests.Session(impersonate="chrome", timeout=20) as s:
+            for item_url in detail_urls[:30]:
+                try:
+                    dr = s.get(item_url)
+                    if dr.status_code != 200:
+                        continue
+                    dsoup = BeautifulSoup(dr.text, "html.parser")
+                    page_title = (dsoup.title.string or "").strip() if dsoup.title else ""
+                    h1 = dsoup.find("h1")
+                    addr_title = h1.get_text(" ", strip=True) if h1 else page_title.split("|")[0].strip()
+                    full_txt = re.sub(r"\s+", " ", dsoup.get_text(" ", strip=True))
+
+                    price = _parse_money(full_txt)
+                    acres = _parse_acres(full_txt)
+                    county = _detect_county(f"{addr_title} {full_txt[:1500]}")
+                    m_mls = _MLS_RE.search(full_txt)
+                    m_pin = _MAP_LOT_RE.search(full_txt)
+
+                    lat = lon = None
+                    m_lat = re.search(r'"latitude"\s*:\s*(-?\d+\.\d+)', dr.text)
+                    m_lon = re.search(r'"longitude"\s*:\s*(-?\d+\.\d+)', dr.text)
+                    if m_lat and m_lon:
+                        lat, lon = float(m_lat.group(1)), float(m_lon.group(1))
+
+                    slug_id = item_url.rstrip("/").split("/")[-1]
+                    meta: dict[str, Any] = {
                         "platform": "me_tax_acquired",
                         "subplatform": "mcallister_municipal",
-                        "mls_number": m_mls.group(1) if m_mls else None,
-                    },
-                )
-            )
+                        "address": addr_title,
+                        "mls_number": m_mls.group(1) if m_mls else slug_id,
+                    }
+                    if lat is not None and lon is not None:
+                        meta["lat"] = lat
+                        meta["lon"] = lon
+                        meta["geocode_precision"] = "broker_listing_coords"
+
+                    out.append(
+                        NormalizedListing(
+                            external_id=f"me-mcallister-{slug_id}",
+                            title=f"Maine Municipal Tax-Acquired - {addr_title[:70]}",
+                            url=item_url,
+                            state="ME",
+                            county=county,
+                            parcel_id=m_pin.group(1) if m_pin else None,
+                            acreage=acres,
+                            min_bid=price,
+                            closing_at=datetime.now(timezone.utc) + timedelta(days=30),
+                            metadata=meta,
+                        )
+                    )
+                except Exception:
+                    continue
         return out
 
     def _parse_onpoint_ut(self, html: str) -> list[NormalizedListing]:
