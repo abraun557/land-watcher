@@ -875,3 +875,89 @@ def geocode_county_centroids() -> dict:
         "counties_matched": counties_matched,
         "updated": updated_total,
     }
+
+
+@celery_app.task
+def recompute_deal_scores() -> int:
+    """Recompute price_per_acre, bid_to_assessed_ratio, and deal_score in PostgreSQL."""
+    with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+        cur.execute("SELECT public.compute_listing_scores();")
+        count = cur.fetchone()[0]
+        conn.commit()
+    return int(count or 0)
+
+
+@celery_app.task
+def fetch_listing_boundary(listing_id: int) -> dict:
+    """Background task to fetch parcel boundary and run spatial enrichment on save."""
+    from app.spatial import fetch_non_wi_parcel_boundary
+    res = fetch_non_wi_parcel_boundary(listing_id)
+    recompute_deal_scores()
+    return res
+
+
+@celery_app.task
+def enrich_non_wi_batch(batch_size: int = 25) -> dict:
+    """Enrich active non-WI listings in rate-limited batches, prioritizing rows with APN/PLSS clues."""
+    import time
+    from app.spatial import fetch_non_wi_parcel_boundary
+
+    safe_limit = max(1, min(int(batch_size), 100))
+    with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id
+            FROM listings
+            WHERE status = 'active'
+              AND TRIM(state) <> 'WI'
+              AND boundary IS NULL
+              AND COALESCE(metadata->>'boundary_attempted', '') <> 'true'
+            ORDER BY
+              (CASE WHEN parcel_id IS NOT NULL AND parcel_id <> '' THEN 0 ELSE 1 END),
+              (CASE WHEN title ~* '(APN|PIN|PID|Parcel|Sec\s*\d|T\d+[NS])' THEN 0 ELSE 1 END),
+              id DESC
+            LIMIT %s;
+            """,
+            (safe_limit,),
+        )
+        ids = [r[0] for r in cur.fetchall()]
+
+    found_count = 0
+    for lid in ids:
+        try:
+            res = fetch_non_wi_parcel_boundary(lid)
+            if res.get("found"):
+                found_count += 1
+        except Exception:
+            pass
+        with psycopg.connect(DATABASE_URL) as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE listings
+                SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"boundary_attempted": true}'::jsonb
+                WHERE id = %s;
+                """,
+                (lid,),
+            )
+            conn.commit()
+        time.sleep(0.4)
+
+    scored = recompute_deal_scores() if ids else 0
+    alerts_sent = 0
+    if found_count > 0:
+        try:
+            from app.alerts import dispatch_alerts
+            alerts_sent = dispatch_alerts()
+        except Exception:
+            pass
+    return {"processed": len(ids), "found": found_count, "rescored": scored, "alerts_sent": alerts_sent}
+
+
+celery_app.conf.beat_schedule = {
+    **(getattr(celery_app.conf, "beat_schedule", None) or {}),
+    "enrich-non-wi-parcels-every-15m": {
+        "task": "app.tasks.enrich_non_wi_batch",
+        "schedule": 900.0,
+        "args": (25,),
+    },
+}

@@ -233,7 +233,7 @@ class FlRealTaxDeedScraper(BaseScraper):
             listings.append(
                 NormalizedListing(
                     external_id=ext_id,
-                    url=row["preview_url"],
+                    url=f"{row['origin']}/index.cfm?zaction=user&zmethod=calendar&selCalDate={row['auction_date']}",
                     title=title,
                     state="FL",
                     county=county,
