@@ -18,6 +18,8 @@ from app.scrapers.base import BaseScraper, register_scraper
 KMA_PORTALS: list[dict[str, str]] = [
     {"county": "Dixie", "base_url": "https://dixieclerk.com"},
     {"county": "Franklin", "base_url": "https://www.franklinclerk.com"},
+    {"county": "Glades", "base_url": "https://gladesclerk.com"},
+    {"county": "Hardee", "base_url": "https://www.hardeeclerk.com"},
     {"county": "Jefferson", "base_url": "https://www.jeffersonclerk.com"},
     {"county": "Liberty", "base_url": "https://libertyclerk.com"},
     {"county": "Madison", "base_url": "https://www.madisonclerk.com"},
@@ -27,12 +29,16 @@ KMA_PORTALS: list[dict[str, str]] = [
 # Non-KMA Clerk of Court HTML/PDF portals
 CLERK_PORTALS: list[dict[str, str]] = [
     {
-        "county": "Gulf",
-        "url": "https://www.gulfclerk.com/courts/tax-deeds/",
+        "county": "Baker",
+        "url": "https://bakerclerk.com/taxdeeds/",
     },
     {
         "county": "Bradford",
         "url": "https://bradfordclerk.com/tax-deeds-and-foreclosure-sales/",
+    },
+    {
+        "county": "Gulf",
+        "url": "https://www.gulfclerk.com/courts/tax-deeds/",
     },
     {
         "county": "Union",
@@ -167,9 +173,9 @@ class FloridaClerkTaxDeedScraper(BaseScraper):
                     label = a.get_text(" ", strip=True).lower()
                     if ".pdf" not in href.lower():
                         continue
-                    if not any(k in (href.lower() + " " + label) for k in ("tax", "deed", "sale", "list", "auction", "notice", "lands")):
+                    if not any(k in (href.lower() + " " + label) for k in ("tax", "deed", "sale", "list", "auction", "notice")):
                         continue
-                    if any(skip in (href.lower() + " " + label) for skip in ("surplus", "claim", "overbid", "policy", "form")):
+                    if any(skip in (href.lower() + " " + label) for skip in ("surplus", "claim", "overbid", "policy", "form", "lands-available")):
                         continue
                     pdf_url = urljoin(page_url, href)
                     try:
@@ -250,6 +256,59 @@ class FloridaClerkTaxDeedScraper(BaseScraper):
                         "certificate_number": cert_no or None,
                         "sale_date": sale_dt.strftime("%m/%d/%Y"),
                         "property_appraiser_link": pa_link,
+                    },
+                )
+            )
+        return out
+
+    def _parse_html_tables(
+        self, county: str, source_url: str, soup: BeautifulSoup, today: datetime
+    ) -> list[NormalizedListing]:
+        out: list[NormalizedListing] = []
+        for tr in soup.find_all("tr"):
+            cells = [re.sub(r"\s+", " ", td.get_text(" ", strip=True)) for td in tr.find_all(["td", "th"])]
+            if len(cells) < 3:
+                continue
+            row_txt = " | ".join(cells)
+            if re.search(r"\b(?:redeemed|sold|cancelled|canceled)\b", row_txt, re.I):
+                continue
+            sale_dt = _parse_sale_date(row_txt)
+            if not sale_dt or sale_dt.date() < today.date():
+                continue
+
+            min_bid = _parse_money(row_txt)
+            m_case = _CASE_RE.search(row_txt)
+            m_cert = _CERT_RE.search(row_txt)
+            parcel_id = _extract_parcel_id(row_txt)
+            ident = (m_case.group(1).upper() if m_case else "") or (m_cert.group(1) if m_cert else "") or (parcel_id or "")
+            if not ident:
+                continue
+
+            text_cells = [
+                c for c in cells
+                if not _DATE_RE.search(c) and not _MONEY_RE.search(c) and len(c) > 6
+            ]
+            addr = max(text_cells, key=len)[:120] if text_cells else None
+
+            ext_seed = f"{county.lower()}:{ident}:{sale_dt.strftime('%Y%m%d')}"
+            ext_id = f"fl-clerk-{hashlib.sha1(ext_seed.encode()).hexdigest()[:16]}"
+
+            out.append(
+                NormalizedListing(
+                    external_id=ext_id,
+                    title=f"{county} County Tax Deed ({ident})" + (f" - {addr[:50]}" if addr else ""),
+                    url=source_url,
+                    state="FL",
+                    county=county,
+                    address=addr,
+                    parcel_id=parcel_id,
+                    min_bid=min_bid,
+                    closing_at=sale_dt,
+                    metadata={
+                        "platform": "fl_clerk_taxdeed",
+                        "case_number": m_case.group(1).upper() if m_case else None,
+                        "certificate_number": m_cert.group(1) if m_cert else None,
+                        "sale_date": sale_dt.strftime("%m/%d/%Y"),
                     },
                 )
             )
@@ -347,8 +406,11 @@ class FloridaClerkTaxDeedScraper(BaseScraper):
             county = page["county"]
             page_url = page["url"]
             soup = BeautifulSoup(page["html"], "html.parser")
-            full_txt = soup.get_text(" ", strip=True)
-            batch = self._parse_text_blocks(county, page_url, full_txt, today)
+
+            batch = self._parse_html_tables(county, page_url, soup, today)
+            if not batch:
+                full_txt = soup.get_text(" ", strip=True)
+                batch = self._parse_text_blocks(county, page_url, full_txt, today)
 
             for pdf_url, pdf_txt in page.get("pdfs") or []:
                 batch.extend(self._parse_text_blocks(county, pdf_url, pdf_txt, today))
