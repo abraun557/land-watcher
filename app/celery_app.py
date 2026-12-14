@@ -152,4 +152,14 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=25, hour=8),
         "args": ("fl_clerk_taxdeed",),
     },
+    "scrape-me-tax-acquired-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=35, hour=8),
+        "args": ("me_tax_acquired",),
+    },
+    "scrape-ny-tax-foreclosure-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=45, hour=8),
+        "args": ("ny_county_taxforeclosure",),
+    },
 }
