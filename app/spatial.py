@@ -124,9 +124,9 @@ STATE_PARCEL_ENDPOINTS = {
         {
             "name": "NH GRANIT Statewide Parcel Mosaic",
             "url": "https://nhgeodata.unh.edu/hosting/rest/services/Hosted/CAD_ParcelMosaic/FeatureServer/1/query",
-            "pin_fields": ["nh_gis_id", "pid", "sluc", "streetaddress"],
-            "county_field": "county",
-            "acres_field": "gis_acres",
+            "pin_fields": ["pid", "displayid", "nh_gis_id", "streetaddress"],
+            "county_field": None,
+            "acres_field": "",
         }
     ],
 }
