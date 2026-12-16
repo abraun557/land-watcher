@@ -136,6 +136,78 @@ STATE_PARCEL_ENDPOINTS = {
             "acres_field": "",
         }
     ],
+    "VT": [
+        {
+            "name": "VCGI Statewide Standardized Parcels",
+            "url": "https://services1.arcgis.com/BkFxaEFNwHqX3tAw/arcgis/rest/services/FS_VCGI_OPENDATA_Cadastral_VTPARCELS_poly_standardized_parcels_SP_v1/FeatureServer/0/query",
+            "pin_fields": ["SPAN", "PARCID", "MAPID"],
+            "county_field": None,
+            "acres_field": "",
+        }
+    ],
+    "MA": [
+        {
+            "name": "MassGIS L3 Statewide Tax Parcels",
+            "url": "https://arcgisserver.digital.mass.gov/arcgisserver/rest/services/AGOL/L3_Parcels_FeatureService_4326/FeatureServer/0/query",
+            "pin_fields": ["LOC_ID", "MAP_PAR_ID", "PROP_ID", "SITE_ADDR"],
+            "county_field": None,
+            "acres_field": "LOT_SIZE",
+        }
+    ],
+    "RI": [
+        {
+            "name": "RIGIS Statewide Parcels",
+            "url": "https://services2.arcgis.com/S8zfv1jgSceErdFI/arcgis/rest/services/RIGIS_Parcels/FeatureServer/0/query",
+            "pin_fields": ["PARCEL_ID", "PLAT_LOT", "PIN", "SITE_ADDR"],
+            "county_field": None,
+            "acres_field": "ACRES",
+        }
+    ],
+    "CT": [
+        {
+            "name": "CT OPM Statewide CAMA Parcels",
+            "url": "https://services1.arcgis.com/FjPcSmEFuDYlIdKC/arcgis/rest/services/Connecticut_Parcel_Layer/FeatureServer/0/query",
+            "pin_fields": ["GlobalID", "Parcel_ID", "CAMA_Link", "Location"],
+            "county_field": None,
+            "acres_field": "Calc_Acres",
+        }
+    ],
+    "DE": [
+        {
+            "name": "Delaware FirstMap State Parcels",
+            "url": "https://enterprise.firstmap.delaware.gov/arcgis/rest/services/PlanningCadastre/DE_StateParcels/MapServer/0/query",
+            "pin_fields": ["PIN", "PARCEL_ID", "TAX_ID"],
+            "county_field": "COUNTY",
+            "acres_field": "ACRES",
+        }
+    ],
+    "MD": [
+        {
+            "name": "Maryland iMAP Statewide Parcel Boundaries",
+            "url": "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0/query",
+            "pin_fields": ["ACCTID", "ADDRESS"],
+            "county_field": "JURSCODE",
+            "acres_field": "",
+        }
+    ],
+    "DC": [
+        {
+            "name": "DC GIS Owner Polygons (Layer 40)",
+            "url": "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land_WebMercator/MapServer/40/query",
+            "pin_fields": ["SSL", "SQUARE", "LOT"],
+            "county_field": None,
+            "acres_field": "",
+        }
+    ],
+    "WV": [
+        {
+            "name": "WV GIS Technical Center Statewide Parcels",
+            "url": "https://services.wvgis.wvu.edu/arcgis/rest/services/Planning_Cadastre/WV_Parcels/MapServer/0/query",
+            "pin_fields": ["CleanParcelID", "GISPID", "ROOTID", "Label"],
+            "county_field": None,
+            "acres_field": "",
+        }
+    ],
 }
 
 def _fl_apn_variants(pid: str, county: str | None = None) -> list[str]:
