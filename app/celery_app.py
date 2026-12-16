@@ -182,4 +182,9 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=25, hour=9),
         "args": ("ct_tax_sale",),
     },
+    "scrape-mid-atlantic-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=35, hour=9),
+        "args": ("mid_atlantic_tax_sales",),
+    },
 }

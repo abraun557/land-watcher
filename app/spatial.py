@@ -1437,11 +1437,29 @@ def fetch_non_wi_parcel_boundary(listing_id: int) -> dict:
     ],
     "MA": [
         {
-            "name": "MassGIS Statewide Property Tax Parcels",
-            "url": "https://arcgisserver.digital.mass.gov/arcgisserver/rest/services/AGOL/MassachusettsPropertyTaxParcels/MapServer/0/query",
+            "name": "MassGIS L3 Statewide Tax Parcels",
+            "url": "https://arcgisserver.digital.mass.gov/arcgisserver/rest/services/AGOL/L3_Parcels_FeatureService_4326/FeatureServer/0/query",
             "pin_fields": ["LOC_ID", "MAP_PAR_ID", "PROP_ID", "SITE_ADDR"],
             "county_field": None,
             "acres_field": "LOT_SIZE",
+        }
+    ],
+    "RI": [
+        {
+            "name": "RIGIS Statewide Parcels",
+            "url": "https://services2.arcgis.com/S8zfv1jgSceErdFI/arcgis/rest/services/RIGIS_Parcels/FeatureServer/0/query",
+            "pin_fields": ["PARCEL_ID", "PLAT_LOT", "PIN", "SITE_ADDR"],
+            "county_field": None,
+            "acres_field": "ACRES",
+        }
+    ],
+    "CT": [
+        {
+            "name": "CT OPM Statewide CAMA Parcels",
+            "url": "https://services1.arcgis.com/FjPcSmEFuDYlIdKC/arcgis/rest/services/Connecticut_Parcel_Layer/FeatureServer/0/query",
+            "pin_fields": ["GlobalID", "Parcel_ID", "CAMA_Link", "Location"],
+            "county_field": None,
+            "acres_field": "Calc_Acres",
         }
     ],
     "DE": [
