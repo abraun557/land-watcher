@@ -93,7 +93,10 @@ class MidAtlanticTaxSalesScraper(BaseScraper):
                     continue
 
                 link = block.find("a", href=True)
-                item_url = urljoin(base_url, link["href"]) if link else base_url
+                raw_href = (link["href"] or "").strip() if link else ""
+                item_url = urljoin(base_url, raw_href) if raw_href and not raw_href.lower().startswith(("javascript:", "mailto:", "tel:", "#")) else base_url
+                if not item_url.startswith(("http://", "https://")):
+                    item_url = base_url
                 m_bid = _MONEY_RE.search(txt)
                 min_bid = Decimal(m_bid.group(1).replace(",", "")) if m_bid else None
                 m_ac = _ACRES_RE.search(txt)
