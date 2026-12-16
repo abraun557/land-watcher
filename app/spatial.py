@@ -165,11 +165,11 @@ STATE_PARCEL_ENDPOINTS = {
     ],
     "CT": [
         {
-            "name": "CT OPM Statewide CAMA Parcels",
-            "url": "https://services1.arcgis.com/FjPcSmEFuDYlIdKC/arcgis/rest/services/Connecticut_Parcel_Layer/FeatureServer/0/query",
-            "pin_fields": ["GlobalID", "Parcel_ID", "CAMA_Link", "Location"],
+            "name": "CT DEEP Statewide CAMA Parcels",
+            "url": "https://services1.arcgis.com/FjPcSmEFuDYlIdKC/arcgis/rest/services/Connecticut_Parcels_for_Protected_Open_Space_Mapping/FeatureServer/0/query",
+            "pin_fields": ["MBL", "LOCATION"],
             "county_field": None,
-            "acres_field": "Calc_Acres",
+            "acres_field": "ACRES",
         }
     ],
     "DE": [
@@ -1527,11 +1527,11 @@ def fetch_non_wi_parcel_boundary(listing_id: int) -> dict:
     ],
     "CT": [
         {
-            "name": "CT OPM Statewide CAMA Parcels",
-            "url": "https://services1.arcgis.com/FjPcSmEFuDYlIdKC/arcgis/rest/services/Connecticut_Parcel_Layer/FeatureServer/0/query",
-            "pin_fields": ["GlobalID", "Parcel_ID", "CAMA_Link", "Location"],
+            "name": "CT DEEP Statewide CAMA Parcels",
+            "url": "https://services1.arcgis.com/FjPcSmEFuDYlIdKC/arcgis/rest/services/Connecticut_Parcels_for_Protected_Open_Space_Mapping/FeatureServer/0/query",
+            "pin_fields": ["MBL", "LOCATION"],
             "county_field": None,
-            "acres_field": "Calc_Acres",
+            "acres_field": "ACRES",
         }
     ],
     "DE": [
