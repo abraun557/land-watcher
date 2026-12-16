@@ -1390,4 +1390,49 @@ def fetch_non_wi_parcel_boundary(listing_id: int) -> dict:
                     "found": False,
                     "parcel_id": parcel_id or primary_pin,
                     "message": f"{detail}{scan_note}{county}, {st} has no public statewide GIS polygon or PLSS legal description.",
-                }
+                    "VT": [
+        {
+            "name": "VCGI Statewide Standardized Parcels",
+            "url": "https://services1.arcgis.com/BkFxaEFNwHqX3tAw/arcgis/rest/services/FS_VCGI_OPENDATA_Cadastral_VTPARCELS_poly_standardized_parcels_SP_v1/FeatureServer/0/query",
+            "pin_fields": ["SPAN", "PARCID", "MAPID"],
+            "county_field": None,
+            "acres_field": "",
+        }
+    ],
+    "NJ": [
+        {
+            "name": "NJGIN Composite Parcels",
+            "url": "https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0/query",
+            "pin_fields": ["PAMS_PIN", "GIS_PIN", "PIN_NODUP"],
+            "county_field": None,
+            "acres_field": "",
+        }
+    ],
+    "MD": [
+        {
+            "name": "Maryland iMAP Statewide Parcel Boundaries",
+            "url": "https://mdgeodata.md.gov/imap/rest/services/PlanningCadastre/MD_ParcelBoundaries/MapServer/0/query",
+            "pin_fields": ["ACCTID", "ADDRESS"],
+            "county_field": "JURSCODE",
+            "acres_field": "",
+        }
+    ],
+    "DC": [
+        {
+            "name": "DC GIS Owner Polygons (Layer 40)",
+            "url": "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Property_and_Land_WebMercator/MapServer/40/query",
+            "pin_fields": ["SSL", "SQUARE", "LOT"],
+            "county_field": None,
+            "acres_field": "",
+        }
+    ],
+    "WV": [
+        {
+            "name": "WV GIS Technical Center Statewide Parcels",
+            "url": "https://services.wvgis.wvu.edu/arcgis/rest/services/Planning_Cadastre/WV_Parcels/MapServer/0/query",
+            "pin_fields": ["CleanParcelID", "GISPID", "ROOTID", "Label"],
+            "county_field": None,
+            "acres_field": "",
+        }
+    ],
+}
