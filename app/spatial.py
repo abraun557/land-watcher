@@ -253,7 +253,7 @@ def _esri_geom_to_geojson(geom: dict | None) -> dict | None:
 
 def _query_arcgis_features(client: httpx.Client, url: str, bbox: tuple[float, float, float, float], where: str = "1=1") -> list[dict]:
     xmin, ymin, xmax, ymax = bbox
-    for out_fmt in ("geojson", "json"):
+    for out_fmt in ("json",):
         params = {
             "where": where,
             "geometry": f"{xmin},{ymin},{xmax},{ymax}",
@@ -266,7 +266,7 @@ def _query_arcgis_features(client: httpx.Client, url: str, bbox: tuple[float, fl
             "f": out_fmt,
         }
         try:
-            resp = client.get(url, params=params, timeout=6.0)
+            resp = client.get(url, params=params, timeout=4.0)
             if resp.status_code != 200:
                 continue
             data = resp.json()
@@ -1337,7 +1337,7 @@ def fetch_non_wi_parcel_boundary(listing_id: int) -> dict:
                                             "outSR": "4326",
                                             "f": "geojson",
                                         },
-                                        timeout=6.0,
+                                        timeout=4.0,
                                     )
                                     if resp.status_code == 200:
                                         feats = resp.json().get("features") or []
