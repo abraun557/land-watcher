@@ -47,6 +47,9 @@ CIVILVIEW_COUNTIES: list[tuple[str, str, int]] = [
     ("NJ", "Cape May", 52),
     ("NJ", "Middlesex", 73),
     ("NJ", "Ocean", 85),
+    ("PA", "Montgomery", 23),
+    ("PA", "Lehigh", 51),
+    ("PA", "Philadelphia", 60),
 ]
 
 WV_SAMPLE_COUNTIES = ["KANAWHA", "BERKELEY", "CABELL", "WOOD", "MONONGALIA", "HARRISON", "RALEIGH", "MERCER", "PUTNAM", "JEFFERSON"]
@@ -150,8 +153,18 @@ class MidAtlanticTaxSalesScraper(BaseScraper):
             except Exception:
                 pass
 
+            # 6. New York State Tax Foreclosure Real Estate Auctions
+            ny_html = ""
+            try:
+                nyr = s.get("https://www.nysauctions.com/auctions/real-estate/")
+                if nyr.status_code == 200:
+                    ny_html = nyr.text
+            except Exception:
+                pass
+
         return {
             "dc_pdf_url": dc_pdf_url or self.DC_INDEX_URL,
+            "ny_html": ny_html,
             "dc_pdf_bytes": dc_pdf_bytes,
             "cv_pages": cv_pages,
             "md_howard_html": md_howard_html,
@@ -427,4 +440,45 @@ class MidAtlanticTaxSalesScraper(BaseScraper):
             + self._parse_md_howard(raw_data.get("md_howard_html") or "")
             + self._parse_wv(raw_data.get("wv_pages") or [])
             + self._parse_vt_newport(raw_data.get("vt_pdf_bytes"))
+            + self._parse_ny_auctions(raw_data.get("ny_html") or "")
         )
+
+    def _parse_ny_auctions(self, html: str) -> list[NormalizedListing]:
+        if not html:
+            return []
+        out: list[NormalizedListing] = []
+        seen: set[str] = set()
+        closing_at = datetime.now(timezone.utc) + timedelta(days=30)
+        soup = BeautifulSoup(html, "html.parser")
+        for a in soup.find_all("a", href=True):
+            href = urljoin("https://www.nysauctions.com/auctions/real-estate/", a["href"])
+            txt = re.sub(r"\s+", " ", a.get_text(" ", strip=True))
+            if not txt or len(txt) < 10:
+                continue
+            if not any(k in href.lower() for k in ("/auction/", "/auctions/", "aarauctions.com")):
+                continue
+            if any(skip in href.rstrip("/").lower() for skip in ("/auctions", "/real-estate", "/personal-property", "/storage")):
+                continue
+            slug = re.sub(r"[^a-z0-9]+", "-", txt.lower()).strip("-")[:60]
+            ext_id = f"ny-auc-{slug}"
+            if not slug or ext_id in seen:
+                continue
+            seen.add(ext_id)
+            cm = re.search(r"([A-Z][a-z]+)\s+County", txt)
+            county = cm.group(1) if cm else "New York"
+            out.append(
+                NormalizedListing(
+                    external_id=ext_id,
+                    title=f"NY Tax Foreclosure Auction - {txt[:75]}",
+                    url=href,
+                    state="NY",
+                    county=county,
+                    closing_at=closing_at,
+                    metadata={
+                        "platform": "mid_atlantic_tax_sales",
+                        "subplatform": "nysauctions_real_estate",
+                        "raw_title": txt,
+                    },
+                )
+            )
+        return out
