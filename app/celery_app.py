@@ -177,4 +177,9 @@ celery_app.conf.beat_schedule = {
         "schedule": crontab(minute=15, hour=9),
         "args": ("new_england_sullivan",),
     },
+    "scrape-ct-tax-sale-daily": {
+        "task": "app.tasks.scrape_source",
+        "schedule": crontab(minute=25, hour=9),
+        "args": ("ct_tax_sale",),
+    },
 }

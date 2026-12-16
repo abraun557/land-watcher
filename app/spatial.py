@@ -1435,4 +1435,22 @@ def fetch_non_wi_parcel_boundary(listing_id: int) -> dict:
             "acres_field": "",
         }
     ],
+    "MA": [
+        {
+            "name": "MassGIS Statewide Property Tax Parcels",
+            "url": "https://arcgisserver.digital.mass.gov/arcgisserver/rest/services/AGOL/MassachusettsPropertyTaxParcels/MapServer/0/query",
+            "pin_fields": ["LOC_ID", "MAP_PAR_ID", "PROP_ID", "SITE_ADDR"],
+            "county_field": None,
+            "acres_field": "LOT_SIZE",
+        }
+    ],
+    "DE": [
+        {
+            "name": "Delaware FirstMap State Parcels",
+            "url": "https://enterprise.firstmap.delaware.gov/arcgis/rest/services/PlanningCadastre/DE_StateParcels/MapServer/0/query",
+            "pin_fields": ["PIN", "PARCEL_ID", "TAX_ID", "ADDRESS"],
+            "county_field": "COUNTY",
+            "acres_field": "ACRES",
+        }
+    ],
 }
