@@ -30,11 +30,11 @@ CT_TOWN_TO_COUNTY = {
     "new london": "New London", "norwich": "New London", "groton": "New London", "waterford": "New London",
     "east lyme": "New London", "montville": "New London", "stonington": "New London", "griswold": "New London",
     "colchester": "New London", "ledyard": "New London", "lisbon": "New London", "sprague": "New London",
-    "vernon": "Tolland", "mansfield": "Tolland", "stafford": "Tolland", "tolland": "Tolland",
-    "coventry": "Tolland", "ellington": "Tolland", "somers": "Tolland", "bolton": "Tolland",
-    "windham": "Windham", "willimantic": "Windham", "killingly": "Windham", "plainfield": "Windham",
-    "putnam": "Windham", "thompson": "Windham", "brooklyn": "Windham", "canterbury": "Windham",
-    "ashford": "Windham", "sterling": "Windham", "voluntown": "New London", "woodstock": "Windham",
+    "voluntown": "New London", "vernon": "Tolland", "mansfield": "Tolland", "stafford": "Tolland",
+    "tolland": "Tolland", "coventry": "Tolland", "ellington": "Tolland", "somers": "Tolland",
+    "bolton": "Tolland", "windham": "Windham", "willimantic": "Windham", "killingly": "Windham",
+    "plainfield": "Windham", "putnam": "Windham", "thompson": "Windham", "brooklyn": "Windham",
+    "canterbury": "Windham", "ashford": "Windham", "sterling": "Windham", "woodstock": "Windham",
 }
 
 _DATE_RE = re.compile(
@@ -43,6 +43,12 @@ _DATE_RE = re.compile(
 )
 _MONEY_RE = re.compile(r"\$\s*([0-9][0-9,]*(?:\.[0-9]{2})?)")
 _ACRES_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*(?:±|\+/-)?\s*acres?\b", re.I)
+_PROP_SPLIT_RE = re.compile(
+    r"((?:Mobile\s+Home\s+at\s+)?\d{1,5}(?:-\d{1,5})?\s+[A-Z0-9][A-Za-z0-9\s.'/-]+?"
+    r"(?:Road|Rd|Street|St|Avenue|Ave|Drive|Dr|Lane|Ln|Way|Turnpike|Tpke|Highway|Hwy|Terrace|Ter|Circle|Cir|Court|Ct|Place|Pl|Boulevard|Blvd)\b"
+    r"[^,\n]*?,\s*[A-Za-z\s]+?,?\s*CT\b)",
+    re.I,
+)
 
 
 def _detect_ct_county(text: str) -> tuple[str, str]:
@@ -74,7 +80,6 @@ class ConnecticutTaxSaleScraper(BaseScraper):
         with cffi_requests.Session(impersonate="chrome", timeout=25) as s:
             r = s.get(self.UPCOMING_URL)
             html = r.text if r.status_code == 200 else ""
-            # Also follow any town sub-pages linked from upcoming-tax-sales
             subpages: list[dict[str, str]] = []
             if html:
                 soup = BeautifulSoup(html, "html.parser")
@@ -102,9 +107,9 @@ class ConnecticutTaxSaleScraper(BaseScraper):
 
         pages = []
         if raw_data.get("html"):
-            pages.append({"url": self.UPCOMING_URL, "html": raw_data["html"], "is_index": True})
+            pages.append({"url": self.UPCOMING_URL, "html": raw_data["html"]})
         for sp in raw_data.get("subpages") or []:
-            pages.append({"url": sp["url"], "html": sp["html"], "is_index": False})
+            pages.append({"url": sp["url"], "html": sp["html"]})
 
         for page in pages:
             soup = BeautifulSoup(page["html"], "html.parser")
@@ -112,54 +117,87 @@ class ConnecticutTaxSaleScraper(BaseScraper):
                 tag.decompose()
             content = soup.select_one("main, article, .entry-content, #content") or soup
 
-            for block in content.select("tr, article, .wp-block-group, p, li"):
-                txt = re.sub(r"\s+", " ", block.get_text(" ", strip=True))
-                if len(txt) < 25 or len(txt) > 1200:
+            current_town = ""
+            current_county = "Statewide"
+            current_date: datetime | None = None
+
+            for el in content.find_all(["h1", "h2", "h3", "h4", "p", "li", "tr", "div"]):
+                # Skip large wrapper containers that duplicate child blocks
+                if el.name == "div" and el.find(["p", "li", "tr"]):
                     continue
-                if "cancelled" in txt.lower() or "redeemed" in txt.lower() or "postponed" in txt.lower():
+                txt = re.sub(r"\s+", " ", el.get_text(" ", strip=True))
+                if len(txt) < 15 or len(txt) > 3500:
                     continue
 
-                town, county = _detect_ct_county(txt)
-                if not town:
-                    continue
-                closing_at = _parse_date(txt)
-                if closing_at and closing_at < now - timedelta(days=1):
+                if "MUNICIPALITY:" in txt.upper() or "AUCTION DATE:" in txt.upper():
+                    t, c = _detect_ct_county(txt)
+                    if t:
+                        current_town, current_county = t, c
+                    d = _parse_date(txt)
+                    if d:
+                        current_date = d
+                    # If this block does NOT contain individual street addresses, move to next block
+                    if not _PROP_SPLIT_RE.search(txt):
+                        continue
+
+                if any(w in txt.lower() for w in ("cancelled", "redeemed", "postponed")):
                     continue
 
-                # Require either an address/street indicator, a dollar bid, or a date
-                has_addr = bool(re.search(r"\b\d{1,5}\s+[A-Z0-9][A-Za-z0-9\s.'-]+?(?:Road|Rd|Street|St|Avenue|Ave|Drive|Dr|Lane|Ln|Way|Turnpike|Tpke|Highway|Hwy|Terrace|Ter|Circle|Cir|Court|Ct)\b", txt, re.I))
-                m_bid = _MONEY_RE.search(txt)
-                if not (has_addr or m_bid or closing_at):
+                matches = list(_PROP_SPLIT_RE.finditer(txt))
+                if not matches:
                     continue
 
-                link = block.find("a", href=True)
+                link = el.find("a", href=True)
                 item_url = urljoin(page["url"], link["href"]) if link else page["url"]
-                min_bid = Decimal(m_bid.group(1).replace(",", "")) if m_bid else None
-                m_ac = _ACRES_RE.search(txt)
-                acres = Decimal(m_ac.group(1)) if m_ac else None
+                if not item_url.startswith(("http://", "https://")):
+                    item_url = page["url"]
 
-                digest = hashlib.sha1(f"{town}-{txt[:100]}".encode()).hexdigest()[:12]
-                ext_id = f"ct-taxsale-{town.lower().replace(' ', '-')}-{digest}"
-                if ext_id in seen_ext:
-                    continue
-                seen_ext.add(ext_id)
+                for idx, m in enumerate(matches):
+                    addr = m.group(1).strip().rstrip(",")
+                    # Slice trailing segment up to next match for acreage / minimum bid / mobile home notes
+                    seg_start = m.start()
+                    seg_end = matches[idx + 1].start() if idx + 1 < len(matches) else len(txt)
+                    seg = txt[seg_start:seg_end]
 
-                listings.append(
-                    NormalizedListing(
-                        external_id=ext_id,
-                        title=f"{town} CT Municipal Tax Sale - {txt[:65]}",
-                        url=item_url,
-                        state="CT",
-                        county=county,
-                        acreage=acres,
-                        min_bid=min_bid,
-                        closing_at=closing_at or (now + timedelta(days=30)),
-                        metadata={
-                            "platform": "ct_tax_sale",
-                            "subplatform": "pullman_comley",
-                            "town": town,
-                            "address": txt[:140],
-                        },
+                    town, county = _detect_ct_county(addr)
+                    if not town:
+                        town, county = current_town, current_county
+                    if not town:
+                        continue
+
+                    closing_at = _parse_date(seg) or current_date or (now + timedelta(days=30))
+                    if closing_at < now - timedelta(days=1):
+                        continue
+
+                    m_bid = _MONEY_RE.search(seg)
+                    min_bid = Decimal(m_bid.group(1).replace(",", "")) if m_bid else None
+                    m_ac = _ACRES_RE.search(seg)
+                    acres = Decimal(m_ac.group(1)) if m_ac else None
+
+                    norm_addr = re.sub(r"\s+", " ", addr.lower())
+                    digest = hashlib.sha1(f"{town}-{norm_addr}".encode()).hexdigest()[:12]
+                    ext_id = f"ct-taxsale-{town.lower().replace(' ', '-')}-{digest}"
+                    if ext_id in seen_ext:
+                        continue
+                    seen_ext.add(ext_id)
+
+                    listings.append(
+                        NormalizedListing(
+                            external_id=ext_id,
+                            title=f"{town} CT Municipal Tax Sale - {addr[:68]}",
+                            url=item_url,
+                            state="CT",
+                            county=county,
+                            acreage=acres,
+                            min_bid=min_bid,
+                            closing_at=closing_at,
+                            metadata={
+                                "platform": "ct_tax_sale",
+                                "subplatform": "pullman_comley",
+                                "town": town,
+                                "address": addr,
+                                "detail_snippet": seg[:240],
+                            },
+                        )
                     )
-                )
         return listings
