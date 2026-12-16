@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import io
 import re
 from datetime import datetime, timedelta, timezone
@@ -26,34 +25,53 @@ _MD_HOWARD_ROW_RE = re.compile(
 )
 
 _DE_SUSSEX_PIN_RE = re.compile(r"TAX\s*PARCEL#?\s*([0-9]{3}-[0-9]{1,2}\.[0-9]{2}-[0-9]+(?:\.[0-9]+)?)", re.I)
-_REALAUCTION_SUBDOMAIN_RE = re.compile(
-    r"https://([a-z0-9-]+)\.(newjerseytaxsale|marylandtaxsale)\.com/?",
-    re.I,
-)
+
+CIVILVIEW_COUNTIES: list[tuple[str, str, int]] = [
+    ("DE", "Kent", 4),
+    ("DE", "Sussex", 12),
+    ("DE", "New Castle", 24),
+    ("NJ", "Camden", 1),
+    ("NJ", "Essex", 2),
+    ("NJ", "Burlington", 3),
+    ("NJ", "Cumberland", 6),
+    ("NJ", "Bergen", 7),
+    ("NJ", "Monmouth", 8),
+    ("NJ", "Morris", 9),
+    ("NJ", "Hudson", 10),
+    ("NJ", "Union", 15),
+    ("NJ", "Passaic", 17),
+    ("NJ", "Gloucester", 19),
+    ("NJ", "Salem", 20),
+    ("NJ", "Atlantic", 25),
+    ("NJ", "Hunterdon", 32),
+    ("NJ", "Cape May", 52),
+    ("NJ", "Middlesex", 73),
+    ("NJ", "Ocean", 85),
+]
+
+WV_SAMPLE_COUNTIES = ["KANAWHA", "BERKELEY", "CABELL", "WOOD", "MONONGALIA", "HARRISON", "RALEIGH", "MERCER", "PUTNAM", "JEFFERSON"]
 
 
 @register_scraper("mid_atlantic_tax_sales")
 class MidAtlanticTaxSalesScraper(BaseScraper):
-    """Direct parcel-level ingestion for DC OTR, Delaware CivilView (New Castle & Sussex), MD, NJ RealAuction, and WVSAO."""
+    """Direct parcel-level ingestion across DC OTR, DE & NJ CivilView counties, MD Howard County, WVSAO, and VT municipal tax sales."""
 
     DC_INDEX_URL = "https://otr.cfo.dc.gov/page/real-property-tax-sale"
-    DE_NEW_CASTLE_URL = "https://salesweb.civilview.com/Sales/SalesSearch?countyId=24"
-    DE_SUSSEX_URL = "https://salesweb.civilview.com/Sales/SalesSearch?countyId=12"
+    CIVILVIEW_BASE = "https://salesweb.civilview.com/Sales/SalesSearch?countyId="
     MD_HOWARD_URL = "https://taxsale.howardcountymd.gov/Public/Propertylist.aspx"
-    REALAUCTION_NEWS_URL = "https://www.realauction.com/"
     WVSAO_URL = "https://www.wvsao.gov/CountyCollections/"
+    VT_NEWPORT_PDF = "https://www.newportvermont.org/wp-content/uploads/2026/12/NOTICE-OF-TAX-SALE-12012026.pdf"
 
     def fetch(self) -> dict[str, Any]:
         dc_pdf_bytes: bytes | None = None
         dc_pdf_url = ""
-        de_ncc_html = ""
-        de_sussex_html = ""
+        cv_pages: list[tuple[str, str, int, str]] = []
         md_howard_html = ""
-        ra_html = ""
-        wvsao_html = ""
+        wv_pages: list[tuple[str, str]] = []
+        vt_pdf_bytes: bytes | None = None
 
-        with cffi_requests.Session(impersonate="chrome", timeout=25) as s:
-            # 1. DC OTR latest Tax Lien Sale PDF
+        with cffi_requests.Session(impersonate="chrome", timeout=20) as s:
+            # 1. DC OTR Tax Lien Sale PDF
             try:
                 r = s.get(self.DC_INDEX_URL)
                 if r.status_code == 200:
@@ -72,15 +90,12 @@ class MidAtlanticTaxSalesScraper(BaseScraper):
             except Exception:
                 pass
 
-            # 2. Delaware New Castle (countyId=24) & Sussex (countyId=12) CivilView
-            for attr_name, url in (("ncc", self.DE_NEW_CASTLE_URL), ("sussex", self.DE_SUSSEX_URL)):
+            # 2. All 20 DE & NJ CivilView County Sale Tables
+            for st, county, cid in CIVILVIEW_COUNTIES:
                 try:
-                    dr = s.get(url)
+                    dr = s.get(f"{self.CIVILVIEW_BASE}{cid}")
                     if dr.status_code == 200:
-                        if attr_name == "ncc":
-                            de_ncc_html = dr.text
-                        else:
-                            de_sussex_html = dr.text
+                        cv_pages.append((st, county, cid, dr.text))
                 except Exception:
                     pass
 
@@ -92,30 +107,56 @@ class MidAtlanticTaxSalesScraper(BaseScraper):
             except Exception:
                 pass
 
-            # 4. RealAuction active NJ & MD county/municipal portals
+            # 4. WV State Auditor Certified-to-State Inquiry across top WV counties
             try:
-                rr = s.get(self.REALAUCTION_NEWS_URL)
-                if rr.status_code == 200:
-                    ra_html = rr.text
+                w0 = s.get(self.WVSAO_URL)
+                if w0.status_code == 200:
+                    s0 = BeautifulSoup(w0.text, "html.parser")
+                    hidden = {inp.get("name"): inp.get("value", "") for inp in s0.find_all("input", type="hidden") if inp.get("name")}
+                    year_sel = s0.find("select", {"name": "ctl00$FixedWidthContent$YearDD"})
+                    year_val = ""
+                    if year_sel:
+                        for opt in year_sel.find_all("option"):
+                            val = (opt.get("value") or "").strip()
+                            if val and "choose" not in val.lower():
+                                year_val = val
+                                break
+                    if year_val:
+                        for wv_c in WV_SAMPLE_COUNTIES:
+                            try:
+                                wr = s.post(
+                                    self.WVSAO_URL,
+                                    data={
+                                        **hidden,
+                                        "ctl00$FixedWidthContent$YearDD": year_val,
+                                        "ctl00$FixedWidthContent$CountyDD": wv_c,
+                                        "ctl00$FixedWidthContent$CertTB": "",
+                                        "ctl00$FixedWidthContent$StatusDD": "CERTIFIED",
+                                        "ctl00$FixedWidthContent$SearchBTN": "Search",
+                                    },
+                                )
+                                if wr.status_code == 200:
+                                    wv_pages.append((wv_c, wr.text))
+                            except Exception:
+                                pass
             except Exception:
                 pass
 
-            # 5. WV State Auditor County Collections landing
+            # 5. Vermont Municipal Tax Sale Warrant PDF (City of Newport Dec 2026)
             try:
-                wr = s.get(self.WVSAO_URL)
-                if wr.status_code == 200:
-                    wvsao_html = wr.text
+                vr = s.get(self.VT_NEWPORT_PDF)
+                if vr.status_code == 200 and vr.content[:4] == b"%PDF":
+                    vt_pdf_bytes = vr.content
             except Exception:
                 pass
 
         return {
             "dc_pdf_url": dc_pdf_url or self.DC_INDEX_URL,
             "dc_pdf_bytes": dc_pdf_bytes,
-            "de_ncc_html": de_ncc_html,
-            "de_sussex_html": de_sussex_html,
+            "cv_pages": cv_pages,
             "md_howard_html": md_howard_html,
-            "ra_html": ra_html,
-            "wvsao_html": wvsao_html,
+            "wv_pages": wv_pages,
+            "vt_pdf_bytes": vt_pdf_bytes,
         }
 
     def _parse_dc(self, pdf_bytes: bytes | None, pdf_url: str) -> list[NormalizedListing]:
@@ -168,120 +209,86 @@ class MidAtlanticTaxSalesScraper(BaseScraper):
                 )
         return out
 
-    def _parse_de_new_castle(self, html: str) -> list[NormalizedListing]:
-        if not html:
-            return []
+    def _parse_civilview_pages(self, cv_pages: list[tuple[str, str, int, str]]) -> list[NormalizedListing]:
         out: list[NormalizedListing] = []
         seen: set[str] = set()
         now = datetime.now(timezone.utc)
-        soup = BeautifulSoup(html, "html.parser")
 
-        # Table columns: ['', 'Status', 'Sale Date', 'Sheriff #', 'Attorney', 'Plaintiff', 'Parcel #', 'Defendant', 'Address']
-        for tr in soup.select("table tr"):
-            cells = [re.sub(r"\s+", " ", td.get_text(" ", strip=True)) for td in tr.find_all("td")]
-            if len(cells) < 9:
-                continue
-            _, status_txt, date_str, sheriff_id, attorney, plaintiff, parcel_no, defendant, addr = cells[:9]
-            if not sheriff_id or sheriff_id in seen:
-                continue
-            if "cancel" in status_txt.lower() or "postpon" in status_txt.lower():
-                continue
-            seen.add(sheriff_id)
+        for state, county, cid, html in cv_pages:
+            base_url = f"{self.CIVILVIEW_BASE}{cid}"
+            soup = BeautifulSoup(html, "html.parser")
+            headers: list[str] = []
+            for tr in soup.select("table tr"):
+                ths = [re.sub(r"\s+", " ", th.get_text(" ", strip=True)).lower() for th in tr.find_all("th")]
+                if ths and any("sheriff" in h or "sale" in h or "address" in h for h in ths):
+                    headers = ths
+                    continue
+                cells = [re.sub(r"\s+", " ", td.get_text(" ", strip=True)) for td in tr.find_all("td")]
+                if len(cells) < 5:
+                    continue
 
-            date_clean = date_str.strip().split()[0]
-            try:
-                closing_at = datetime.strptime(date_clean, "%m/%d/%Y").replace(hour=14, minute=0, tzinfo=timezone.utc)
-            except ValueError:
-                closing_at = now + timedelta(days=30)
-            if closing_at < now - timedelta(days=1):
-                continue
+                row_map = {headers[i]: cells[i] for i in range(min(len(headers), len(cells))) if headers[i]} if headers else {}
+                status_txt = row_map.get("status", "")
+                if "cancel" in status_txt.lower() or "postpon" in status_txt.lower() or "stay" in status_txt.lower():
+                    continue
 
-            is_tax_monition = "NEW CASTLE COUNTY" in plaintiff.upper() or "TAX" in plaintiff.upper()
-            sale_kind = "Monition Tax Sale" if is_tax_monition else "Sheriff Foreclosure"
-            pin_clean = re.sub(r"[^A-Za-z0-9]", "", parcel_no or "") or None
-            addr_clean = addr.lstrip("* ").strip()
+                sheriff_id = row_map.get("sheriff #") or row_map.get("sheriff number") or (cells[1] if len(cells) > 1 else "")
+                if not sheriff_id:
+                    continue
+                ext_id = f"cv-{state.lower()}-{cid}-{sheriff_id}"
+                if ext_id in seen:
+                    continue
+                seen.add(ext_id)
 
-            link = tr.find("a", href=True)
-            item_url = urljoin(self.DE_NEW_CASTLE_URL, link["href"]) if link else self.DE_NEW_CASTLE_URL
-            if not item_url.startswith(("http://", "https://")):
-                item_url = self.DE_NEW_CASTLE_URL
+                date_str = (row_map.get("sale date") or row_map.get("sales date") or (cells[2] if len(cells) > 2 else "")).split()[0]
+                try:
+                    closing_at = datetime.strptime(date_str, "%m/%d/%Y").replace(hour=15, minute=0, tzinfo=timezone.utc)
+                except ValueError:
+                    closing_at = now + timedelta(days=30)
+                if closing_at < now - timedelta(days=1):
+                    continue
 
-            out.append(
-                NormalizedListing(
-                    external_id=f"de-ncc-{sheriff_id}",
-                    title=f"New Castle County DE {sale_kind} (#{sheriff_id}) - {addr_clean[:58]}",
-                    url=item_url,
-                    state="DE",
-                    county="New Castle",
-                    parcel_id=pin_clean,
-                    closing_at=closing_at,
-                    metadata={
-                        "platform": "mid_atlantic_tax_sales",
-                        "subplatform": "de_ncc_civilview",
-                        "sale_type": "monition_tax_sale" if is_tax_monition else "sheriff_sale",
-                        "raw_parcel_no": parcel_no,
-                        "attorney": attorney,
-                        "plaintiff": plaintiff,
-                        "defendant": defendant,
-                        "address": addr_clean,
-                    },
+                plaintiff = row_map.get("plaintiff") or (cells[3] if len(cells) > 3 else "")
+                defendant = row_map.get("defendant") or (cells[4] if len(cells) > 4 else "")
+                addr = (row_map.get("address") or cells[-1]).lstrip("* ").strip()
+                raw_parcel = row_map.get("parcel #") or row_map.get("parcel") or ""
+
+                is_tax = any(k in plaintiff.upper() for k in ("COUNTY", "DEPARTMENT OF FINANCE", "CITY OF", "TOWNSHIP OF", "BOROUGH OF", "TAX"))
+                sale_kind = "Tax / Monition Sale" if is_tax else "Sheriff Sale"
+
+                pin_clean: str | None = None
+                if raw_parcel:
+                    pin_clean = re.sub(r"[^A-Za-z0-9.-]", "", raw_parcel).strip() or None
+                if not pin_clean:
+                    m_pin = _DE_SUSSEX_PIN_RE.search(f"{defendant} {addr}")
+                    if m_pin:
+                        pin_clean = m_pin.group(1)
+
+                link = tr.find("a", href=True)
+                item_url = urljoin(base_url, link["href"]) if link else base_url
+                if not item_url.startswith(("http://", "https://")):
+                    item_url = base_url
+
+                out.append(
+                    NormalizedListing(
+                        external_id=ext_id,
+                        title=f"{county} County {state} {sale_kind} (#{sheriff_id}) - {addr[:58]}",
+                        url=item_url,
+                        state=state,
+                        county=county,
+                        parcel_id=pin_clean,
+                        closing_at=closing_at,
+                        metadata={
+                            "platform": "mid_atlantic_tax_sales",
+                            "subplatform": f"civilview_{state.lower()}",
+                            "sale_type": "tax_sale" if is_tax else "sheriff_sale",
+                            "raw_parcel_no": raw_parcel,
+                            "plaintiff": plaintiff,
+                            "defendant": defendant,
+                            "address": addr,
+                        },
+                    )
                 )
-            )
-        return out
-
-    def _parse_de_sussex(self, html: str) -> list[NormalizedListing]:
-        if not html:
-            return []
-        out: list[NormalizedListing] = []
-        seen: set[str] = set()
-        now = datetime.now(timezone.utc)
-        soup = BeautifulSoup(html, "html.parser")
-
-        for tr in soup.select("table tr"):
-            cells = [re.sub(r"\s+", " ", td.get_text(" ", strip=True)) for td in tr.find_all("td")]
-            if len(cells) < 6:
-                continue
-            _, sheriff_id, date_str, plaintiff, defendant, addr = cells[:6]
-            if not sheriff_id or sheriff_id in seen:
-                continue
-            seen.add(sheriff_id)
-
-            try:
-                closing_at = datetime.strptime(date_str.strip(), "%m/%d/%Y").replace(hour=15, minute=0, tzinfo=timezone.utc)
-            except ValueError:
-                closing_at = now + timedelta(days=30)
-            if closing_at < now - timedelta(days=1):
-                continue
-
-            is_tax_monition = "DEPARTMENT OF FINANCE" in plaintiff.upper() or "TAX" in plaintiff.upper()
-            sale_kind = "Monition Tax Sale" if is_tax_monition else "Sheriff Foreclosure"
-            m_pin = _DE_SUSSEX_PIN_RE.search(f"{defendant} {addr}")
-            pin_clean = m_pin.group(1) if m_pin else None
-
-            link = tr.find("a", href=True)
-            item_url = urljoin(self.DE_SUSSEX_URL, link["href"]) if link else self.DE_SUSSEX_URL
-            if not item_url.startswith(("http://", "https://")):
-                item_url = self.DE_SUSSEX_URL
-
-            out.append(
-                NormalizedListing(
-                    external_id=f"de-sussex-{sheriff_id}",
-                    title=f"Sussex County DE {sale_kind} (#{sheriff_id}) - {addr[:62]}",
-                    url=item_url,
-                    state="DE",
-                    county="Sussex",
-                    parcel_id=pin_clean,
-                    closing_at=closing_at,
-                    metadata={
-                        "platform": "mid_atlantic_tax_sales",
-                        "subplatform": "de_sussex_civilview",
-                        "sale_type": "monition_tax_sale" if is_tax_monition else "sheriff_sale",
-                        "plaintiff": plaintiff,
-                        "defendant": defendant,
-                        "address": addr,
-                    },
-                )
-            )
         return out
 
     def _parse_md_howard(self, html: str) -> list[NormalizedListing]:
@@ -326,36 +333,88 @@ class MidAtlanticTaxSalesScraper(BaseScraper):
             )
         return out
 
-    def _parse_realauction_portals(self, html: str) -> list[NormalizedListing]:
-        if not html:
+    def _parse_wv(self, wv_pages: list[tuple[str, str]]) -> list[NormalizedListing]:
+        out: list[NormalizedListing] = []
+        seen: set[str] = set()
+        closing_at = datetime.now(timezone.utc) + timedelta(days=60)
+
+        for county_upper, html in wv_pages:
+            county_title = county_upper.title()
+            soup = BeautifulSoup(html, "html.parser")
+            for tbl in soup.select("table"):
+                headers = [re.sub(r"\s+", " ", th.get_text(" ", strip=True)).lower() for th in tbl.find_all("th")]
+                if not headers or not any("cert" in h or "parcel" in h or "map" in h for h in headers):
+                    continue
+                for tr in tbl.select("tr"):
+                    cells = [re.sub(r"\s+", " ", td.get_text(" ", strip=True)) for td in tr.find_all("td")]
+                    if len(cells) < 4:
+                        continue
+                    row_map = {headers[i]: cells[i] for i in range(min(len(headers), len(cells)))}
+                    cert = row_map.get("certificate number") or row_map.get("cert") or cells[0]
+                    if not cert or "certificate" in cert.lower():
+                        continue
+                    ext_id = f"wv-sao-{county_upper.lower()}-{cert}"
+                    if ext_id in seen:
+                        continue
+                    seen.add(ext_id)
+
+                    dist = row_map.get("district", "")
+                    mp = row_map.get("map", "")
+                    pcl = row_map.get("parcel", "")
+                    desc = row_map.get("description") or cells[-1]
+                    pin = "-".join(p for p in (dist, mp, pcl) if p) or None
+
+                    out.append(
+                        NormalizedListing(
+                            external_id=ext_id,
+                            title=f"{county_title} County WV State Auditor Certified Parcel ({cert}) - {desc[:55]}",
+                            url=self.WVSAO_URL,
+                            state="WV",
+                            county=county_title,
+                            parcel_id=pin,
+                            closing_at=closing_at,
+                            metadata={
+                                "platform": "mid_atlantic_tax_sales",
+                                "subplatform": "wvsao_certified",
+                                "certificate": cert,
+                                "district": dist,
+                                "map": mp,
+                                "parcel": pcl,
+                                "description": desc,
+                            },
+                        )
+                    )
+        return out
+
+    def _parse_vt_newport(self, pdf_bytes: bytes | None) -> list[NormalizedListing]:
+        if not pdf_bytes:
             return []
         out: list[NormalizedListing] = []
         seen: set[str] = set()
-        closing_at = datetime.now(timezone.utc) + timedelta(days=30)
+        closing_at = datetime(2027, 1, 28, 15, 0, tzinfo=timezone.utc)
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        full_txt = "\n".join(p.extract_text() or "" for p in reader.pages)
 
-        for m in _REALAUCTION_SUBDOMAIN_RE.finditer(html):
-            sub, domain = m.group(1).lower(), m.group(2).lower()
-            state = "NJ" if "newjersey" in domain else "MD"
-            portal_url = f"https://{sub}.{domain}.com/"
-            ext_id = f"ra-{state.lower()}-{sub}"
+        # Match street addresses & SPAN numbers in Newport VT Combined Notice of Tax Sale
+        for m in re.finditer(r"(\d{1,5}\s+[A-Z0-9\s.'-]+?(?:STREET|ST|ROAD|RD|AVENUE|AVE|DRIVE|DR|LANE|LN|COURT|CT|WAY))\s*,?\s*NEWPORT", full_txt, re.I):
+            addr = re.sub(r"\s+", " ", m.group(1)).strip().title()
+            ext_id = f"vt-newport-{re.sub(r'[^a-z0-9]+', '-', addr.lower())}"
             if ext_id in seen:
                 continue
             seen.add(ext_id)
-
-            muni_title = sub.replace("-", " ").title()
             out.append(
                 NormalizedListing(
                     external_id=ext_id,
-                    title=f"{muni_title} {state} RealAuction Tax Lien Sale Portal",
-                    url=portal_url,
-                    state=state,
-                    county=muni_title,
+                    title=f"Newport VT Municipal Tax Sale - {addr}, Newport, VT",
+                    url=self.VT_NEWPORT_PDF,
+                    state="VT",
+                    county="Orleans",
                     closing_at=closing_at,
                     metadata={
                         "platform": "mid_atlantic_tax_sales",
-                        "subplatform": f"realauction_{state.lower()}",
-                        "municipality": muni_title,
-                        "portal_url": portal_url,
+                        "subplatform": "vt_municipal_warrant",
+                        "town": "Newport",
+                        "address": f"{addr}, Newport, VT 05855",
                     },
                 )
             )
@@ -364,8 +423,8 @@ class MidAtlanticTaxSalesScraper(BaseScraper):
     def parse(self, raw_data: dict[str, Any]) -> list[NormalizedListing]:
         return (
             self._parse_dc(raw_data.get("dc_pdf_bytes"), raw_data.get("dc_pdf_url") or self.DC_INDEX_URL)
-            + self._parse_de_new_castle(raw_data.get("de_ncc_html") or "")
-            + self._parse_de_sussex(raw_data.get("de_sussex_html") or "")
+            + self._parse_civilview_pages(raw_data.get("cv_pages") or [])
             + self._parse_md_howard(raw_data.get("md_howard_html") or "")
-            + self._parse_realauction_portals(raw_data.get("ra_html") or "")
+            + self._parse_wv(raw_data.get("wv_pages") or [])
+            + self._parse_vt_newport(raw_data.get("vt_pdf_bytes"))
         )
